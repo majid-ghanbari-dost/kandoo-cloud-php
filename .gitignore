@@ -8,6 +8,10 @@ phpunit.xml
 phpunit.phar
 *.log
 
+# Python bytecode from the tools/dev load harnesses (version- and path-specific, never source).
+__pycache__/
+*.pyc
+
 # OS/editor noise
 .DS_Store
 Thumbs.db
