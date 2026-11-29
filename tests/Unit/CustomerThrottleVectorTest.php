@@ -78,8 +78,25 @@ final class CustomerThrottleVectorTest extends DbTestCase
     {
         $vectors = json_decode((string) file_get_contents(__DIR__.'/../../docs/vectors/customer-api-throttle-v1-2-proposed.json'),
             true, 512, JSON_THROW_ON_ERROR);
-        $this->assertStringStartsWith('PROPOSED', (string) $vectors['status'], 'vector file must stay honestly proposed');
-        $this->assertNotEmpty($vectors['client_obligations'], 'client obligations must be stated');
+        // Honesty both ways: the vectors are accepted for replay, the API itself is still a proposal.
+        $status = (string) $vectors['status'];
+        $this->assertStringContainsString('ACCEPTED FOR REPLAY', $status);
+        $this->assertStringContainsString('PROPOSAL', $status, 'an accepted replay must not be sold as a frozen contract');
+        $acceptance = $vectors['acceptance'] ?? [];
+        $this->assertSame('C-AND-CUST (customer mode lane, Kandoo repo)', $acceptance['by'] ?? null);
+        $this->assertStringStartsWith('OPTION 1', (string) ($acceptance['verdict'] ?? ''));
+        $this->assertStringStartsWith('81b156d9', (string) ($acceptance['accepted_artifact_sha256'] ?? ''),
+            'the recorded hash must be the artifact the client lane actually replayed');
+        $this->assertNotEmpty($acceptance['runs'] ?? [], 'an acceptance record needs its run links');
+        $this->assertGreaterThanOrEqual(6, count($vectors['client_obligations']), 'client obligations must be stated');
+        // The accepted semantics: a scenario that changes without re-acceptance fails here first.
+        $accepted = ['session-budget' => [1000, 2], 'peer-budget' => [2, 1000], 'session-resume' => [1000, 1]];
+        $this->assertSame(array_keys($accepted), array_column($vectors['scenarios'], 'id'));
+        foreach ($vectors['scenarios'] as $scenario) {
+            $this->assertSame($accepted[$scenario['id']],
+                [$scenario['limits']['read_ip_limit_per_minute'], $scenario['limits']['read_session_limit_per_minute']],
+                'accepted limits changed in '.$scenario['id'].' — re-acceptance is required');
+        }
 
         $vars = $vectors['setup'];
         $resolve = static function ($value) use (&$resolve, &$vars) {
