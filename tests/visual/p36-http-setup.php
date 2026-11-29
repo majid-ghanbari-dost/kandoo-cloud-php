@@ -25,5 +25,12 @@ $session = OtpSecrets::sessionToken();
 $q = $pdo->prepare('INSERT INTO cloud_customer_sessions (token_hash,phone,expires_at) VALUES (?,?,?)');
 // This fictional phone is deliberately not attached to the seeded invoice.
 $q->execute([OtpSecrets::sessionHash($session), '+989120000099', time()+900]);
-file_put_contents($argv[1], json_encode(['public_token'=>$public, 'session'=>$session], JSON_THROW_ON_ERROR), LOCK_EX);
+// Associate only the isolated synthetic invoice with a second fictional account.
+$ownerSession = OtpSecrets::sessionToken();
+$q = $pdo->prepare('UPDATE public_invoices SET customer_phone=? WHERE store_id=? AND invoice_id=?');
+$q->execute(['+989120000098', '11111111-1111-4111-8111-111111111111', '77777777-7777-4777-8777-777777777777']);
+if ($q->rowCount() !== 1) { throw new RuntimeException('Cannot associate synthetic invoice'); }
+$q = $pdo->prepare('INSERT INTO cloud_customer_sessions (token_hash,phone,expires_at) VALUES (?,?,?)');
+$q->execute([OtpSecrets::sessionHash($ownerSession), '+989120000098', time()+900]);
+file_put_contents($argv[1], json_encode(['public_token'=>$public, 'session'=>$session, 'owner_session'=>$ownerSession], JSON_THROW_ON_ERROR), LOCK_EX);
 chmod($argv[1], 0600);

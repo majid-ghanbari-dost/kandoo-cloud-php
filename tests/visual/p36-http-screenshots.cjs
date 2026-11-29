@@ -25,10 +25,17 @@ const { chromium } = require('playwright-core');
     if (await page.locator('table.lines tbody tr').first().evaluate(el => getComputedStyle(el).display) !== 'grid') throw new Error('Mobile receipt lines not grouped');
     await page.emulateMedia({ media: 'print' });
     if (await page.locator('table.lines').evaluate(el => getComputedStyle(el).display) !== 'table') throw new Error('Print must retain the full table');
+    if (await page.locator('.sheet').evaluate(el => getComputedStyle(el).marginTop) !== '0px') throw new Error('Narrow print must not inherit mobile sheet margin');
     await page.screenshot({ path: target + '/print.png', fullPage: true });
     await page.emulateMedia({ media: 'screen' });
     await context.addCookies([{name:'kandoo_session', value:fixture.session, url:base}]);
     await capture('empty', '/account/invoices', 200, '.empty-state', 'هنوز فاکتوری ندارید');
+    await context.addCookies([{name:'kandoo_session', value:fixture.owner_session, url:base}]);
+    const detail = await page.goto(base + '/account/invoices/11111111-1111-4111-8111-111111111111/77777777-7777-4777-8777-777777777777', {waitUntil:'networkidle'});
+    if (!detail || detail.status() !== 200 || !(await page.locator('.brand-header').count())) throw new Error('Synthetic customer detail unavailable');
+    await page.emulateMedia({ media:'print' });
+    if (await page.locator('.sheet').evaluate(el => getComputedStyle(el).marginTop) !== '0px') throw new Error('Customer detail narrow print inherited screen-only margin');
+    await page.emulateMedia({ media:'screen' });
     // This route renders the same 429 support state returned by the actual OTP lock flow.
     await capture('locked', '/account/telegram', 429, '.locked-state', 'پشتیبانی تلگرام');
     await context.close();
