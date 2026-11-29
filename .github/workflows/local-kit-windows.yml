@@ -1,0 +1,34 @@
+name: Local kit Windows smoke
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    name: Windows PowerShell 5.1 local kit smoke (synthetic)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test mocked provisioning and real TCP listener guard
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $status = 0
+          foreach ($script in @('tests/LocalKit/demo-windows-smoke.ps1', 'tests/LocalKit/demo-windows-native-smoke.ps1')) {
+            "Running $script" | Tee-Object -FilePath local-kit-windows.log -Append
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script 2>&1 | Tee-Object -FilePath local-kit-windows.log -Append
+            if ($LASTEXITCODE -ne 0) { Write-Output "::error::$script failed with exit code $LASTEXITCODE"; $status = 1 }
+          }
+          exit $status
+      - name: Upload Windows smoke log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-kit-windows-smoke
+          path: local-kit-windows.log
+          if-no-files-found: warn
