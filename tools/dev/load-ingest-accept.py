@@ -129,7 +129,15 @@ with tempfile.TemporaryDirectory(prefix='kandoo-ingest-write-') as directory:
                     status = response.status
             except urllib.error.HTTPError as exc:
                 body = exc.read()[:300].decode('utf-8', 'replace')
-                fail(f'batch rejected with HTTP {exc.code}: {body} :: server log: {server_tail()}')
+                detail = ''
+                if exc.code >= 500:
+                    # The kernel hides throwables (U11) and logs nothing (§6.6); ask the same service
+                    # directly so the failure quotes a real exception instead of "INTERNAL_ERROR".
+                    diag = subprocess.run([args.php, str(root / 'tools/dev/ingest-write-diag.php'),
+                                           store, store, device_id, device_secret],
+                                          cwd=root, env=env, capture_output=True, text=True)
+                    detail = ' :: ' + ((diag.stderr or diag.stdout or '').strip()[-600:] or 'diagnostic silent')
+                fail(f'batch rejected with HTTP {exc.code}: {body}{detail}')
             except OSError as exc:
                 fail(f'connection failed: {exc} :: server log: {server_tail()}')
             latencies.append((time.perf_counter() - start) * 1000)
