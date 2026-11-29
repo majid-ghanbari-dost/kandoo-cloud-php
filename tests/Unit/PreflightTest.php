@@ -108,6 +108,8 @@ final class PreflightTest extends DbTestCase
         $config = static::$config;
         $config['env'] = 'production';
         $config['base_url'] = 'https://invoice.TEST-example.invalid';
+        // Config::validate refuses the bypass outside development/testing; the CI config sets it.
+        unset($config['replication_auth_bypass']);
         $directory = sys_get_temp_dir().'/kandoo-preflight-prod-'.bin2hex(random_bytes(6));
         $this->assertTrue(mkdir($directory, 0700));
         $configPath = $directory.'/config.php';
