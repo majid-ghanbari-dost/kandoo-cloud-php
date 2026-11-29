@@ -68,6 +68,11 @@ try {
             || $device['store_id']!==$credentials['store_id'] || $device['revoked_at'] !== null || !hash_equals($device['secret_sha256'],hash('sha256',$credentials['device_secret']))) { throw new RuntimeException('Demo self-test failed'); }
         echo "SELFTEST PASS: database, migrations, admin, store, device key, real SMS disabled.\n";
         echo 'LAN: '.$config['base_url']."\n";
+        // The values the customer app and the phone need. The API routes are mounted at the root
+        // (/v1/customer/..., /health), so the base URL carries no path and no trailing slash.
+        $base=rtrim((string)$config['base_url'],'/');
+        echo 'Customer app api_base_url (exact, no path, no trailing slash): '.$base."\n";
+        echo 'Phone check before blaming the page: '.$base."/health must return {\"status\":\"ok\"}\n";
     } elseif ($command === 'address') {
         $config=Config::load($configPath)->all();
         if ($config['env'] !== 'demo') { throw new RuntimeException('Not demo'); }
