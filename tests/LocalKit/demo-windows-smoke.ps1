@@ -23,11 +23,21 @@ function Test-DemoDatabasePort {
     if ($script:mode -eq 'starts') { return $script:portCalls -ge 3 }
     return $false
 }
+$script:promptMode = 'interrupt'; $script:setupExitCode = 0; $script:setupCalls = 0
 function Read-Host {
     param($Prompt, [switch]$AsSecureString)
-    if ($Prompt -like 'XAMPP MariaDB root password*') { return (ConvertTo-SecureString 'TEST-synthetic-secret' -AsPlainText -Force) }
-    throw 'TEST synthetic interrupted admin prompt'
+    if ($Prompt -like 'XAMPP MariaDB root password*') { return (ConvertTo-SecureString 'TEST-synthetic-root' -AsPlainText -Force) }
+    if ($script:promptMode -eq 'interrupt') { throw 'TEST synthetic interrupted admin prompt' }
+    return (ConvertTo-SecureString 'TEST-synthetic-admin' -AsPlainText -Force)
 }
+function Invoke-SyntheticPhp {
+    param($Setup, $Command, $Ip, $Port)
+    $script:setupCalls++
+    if ($env:KANDOO_DEMO_DB_ROOT_PASSWORD -ne 'TEST-synthetic-root' -or $env:KANDOO_DEMO_ADMIN_PASSWORD -ne 'TEST-synthetic-admin') { throw 'Provisioning did not receive expected synthetic credentials' }
+    if ($Setup -ne 'TEST-setup' -or $Command -ne 'setup' -or $Ip -ne '10.0.0.1' -or $Port -ne 8080) { throw 'Unexpected synthetic setup arguments' }
+    $global:LASTEXITCODE = $script:setupExitCode
+}
+
 function Start-Process {
     param($FilePath, $ArgumentList, $WorkingDirectory, $WindowStyle)
     $script:startCalls++
@@ -40,6 +50,15 @@ try {
     catch { if ($_.Exception.Message -ne 'TEST synthetic interrupted admin prompt') { throw } }
     if (Test-Path Env:KANDOO_DEMO_DB_ROOT_PASSWORD) { throw 'Root password survived interrupted prompt' }
     if (Test-Path Env:KANDOO_DEMO_ADMIN_PASSWORD) { throw 'Admin password survived interrupted prompt' }
+    if ($script:setupCalls -ne 0) { throw 'Interrupted prompt must not launch setup' }
+    $script:promptMode = 'complete'; $script:setupExitCode = 1
+    try { Invoke-DemoProvision 'Invoke-SyntheticPhp' 'TEST-setup' '10.0.0.1'; throw 'Expected setup failure' }
+    catch { if ($_.Exception.Message -notlike 'Setup failed*') { throw } }
+    if ((Test-Path Env:KANDOO_DEMO_DB_ROOT_PASSWORD) -or (Test-Path Env:KANDOO_DEMO_ADMIN_PASSWORD)) { throw 'Credentials survived failed setup' }
+    $script:setupExitCode = 0
+    Invoke-DemoProvision 'Invoke-SyntheticPhp' 'TEST-setup' '10.0.0.1'
+    if ($script:setupCalls -ne 2) { throw 'Expected synthetic setup attempts' }
+    if ((Test-Path Env:KANDOO_DEMO_DB_ROOT_PASSWORD) -or (Test-Path Env:KANDOO_DEMO_ADMIN_PASSWORD)) { throw 'Credentials survived successful setup' }
     Assert-DemoWebPortAvailable
     $script:webBusy = $true
     try { Assert-DemoWebPortAvailable; throw 'Expected busy web port failure' }
