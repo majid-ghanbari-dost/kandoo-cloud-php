@@ -36,7 +36,7 @@ use Kandoo\Cloud\Customer\OtpSecrets;
 use Kandoo\Cloud\Database;
 use Kandoo\Cloud\Store\MariaDbGateway;
 
-if (PHP_SAPI !== 'cli' || count($argv) < 2 || count($argv) > 4) { exit(2); }
+if (PHP_SAPI !== 'cli' || count($argv) < 2 || count($argv) > 5) { exit(2); }
 require dirname(__DIR__, 2).'/src/bootstrap.php';
 
 try {
@@ -53,6 +53,15 @@ try {
     if ($readLimit < 0 || $readLimit > 100000000) { throw new RuntimeException('Invalid read limit'); }
     $otpMode = ($argv[3] ?? '') === 'otp';
     $ingestMode = ($argv[3] ?? '') === 'ingest';
+    // Throughput needs independent chains: one writer chain is serial by contract, so measuring
+    // "batches per second" from a single store measures the contract, not the server.
+    $parallelMode = ($argv[3] ?? '') === 'ingest-multi';
+    $parallelStores = 0;
+    if ($parallelMode) {
+        $parallelStores = max(2, min(8, (int) ($argv[4] ?? 4)));
+        $config['ingest_rate_limit_per_minute'] = 1000000;
+        $ingestMode = true; // reuse the cleanup + config path
+    }
     $adminMode = ($argv[3] ?? '') === 'admin';
     $adminPassword = null;
     if ($adminMode) {
@@ -76,6 +85,12 @@ try {
         'telegram_url' => null,
     ];
     $store = '11111111-1111-4111-8111-111111111111';
+    $extraStores = [];
+    if ($parallelMode) {
+        for ($i = 0; $i < $parallelStores; $i++) {
+            $extraStores[] = \Kandoo\Cloud\Support\RandomToken::uuidV4();
+        }
+    }
     $invoice = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     $phone = '+989120000001';
     $token = OtpSecrets::sessionToken();
@@ -93,7 +108,21 @@ try {
         'issued_content_sha256' => str_repeat('d', 64), 'payable_rials' => 99000,
         'line_items' => '[]', 'customer_phone' => $phone,
     ]);
+    if ($parallelMode) {
+        foreach ($extraStores as $extraStore) {
+            $gateway->seedStore(['store_id' => $extraStore, 'active_writer_device_id' => $extraStore,
+                'active_writer_epoch' => 1, 'accepted_through_seq' => 0, 'entry_count' => 0,
+                'head_entry_hash' => null, 'projection_version' => 0]);
+        }
+    }
     $pdo = $db->pdo();
+    if ($parallelMode) {
+        // Every chain in this run must start from an empty log for its own store.
+        foreach (array_merge([$store], $extraStores) as $chainStore) {
+            $pdo->prepare('DELETE FROM cloud_batches WHERE store_id = ?')->execute([$chainStore]);
+            $pdo->prepare('DELETE FROM cloud_entries WHERE store_id = ?')->execute([$chainStore]);
+        }
+    }
     if ($ingestMode) {
         // The ingest harness reuses this ONE fixed store id. The CI job's database is shared with
         // the other synthetic steps, so leftover cloud_entries rows from any earlier run would
@@ -123,7 +152,7 @@ try {
     @chmod($argv[1], 0600);
     echo json_encode(['config' => $argv[1], 'token' => $token, 'store' => $store, 'invoice' => $invoice,
         'phone' => $phone, 'otp' => $otpMode, 'ingest' => $ingestMode, 'admin' => $adminMode,
-        'admin_password' => $adminPassword],
+        'parallel_stores' => $extraStores, 'admin_password' => $adminPassword],
         JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
     exit(0);
 } catch (Throwable $e) {
