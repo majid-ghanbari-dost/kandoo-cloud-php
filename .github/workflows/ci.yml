@@ -200,6 +200,10 @@ jobs:
         if: matrix.php == '8.1'
         run: python3 tools/dev/load-otp-verify.py --concurrency 10 --requests 100 --github-notice
 
+      - name: Ingest auth+parse synthetic load (PHP-B P-34, local only)
+        if: matrix.php == '8.1'
+        run: python3 tools/dev/load-ingest-auth.py --concurrency 10 --requests 100 --github-notice
+
       - name: Local kit PowerShell launch-decision smoke (synthetic; no server started)
         if: matrix.php == '8.1'
         shell: pwsh

@@ -12,6 +12,10 @@ declare(strict_types=1);
  *
  *   php tools/dev/load-customer-seed.php /tmp/load-config.php [read-limit-per-minute] [otp]
  *
+ * An `ingest` mode prepares the device-authenticated ingest benchmark instead (the ingest budget is
+ * raised, otherwise a single store would be 429'd after 120 requests and the number would measure
+ * nothing). See tools/dev/load-ingest-auth.py.
+ *
  * The optional `otp` mode prepares the OTP verify benchmark instead of the read benchmark: the
  * OTP IP budgets are raised (otherwise every request after the 20th would be a 429 and the
  * measurement would say nothing about the verify path), the SMS transport is the FAKE dry-run
@@ -45,6 +49,11 @@ try {
     $readLimit = isset($argv[2]) ? (int) $argv[2] : 0;
     if ($readLimit < 0 || $readLimit > 100000000) { throw new RuntimeException('Invalid read limit'); }
     $otpMode = ($argv[3] ?? '') === 'otp';
+    $ingestMode = ($argv[3] ?? '') === 'ingest';
+    if ($ingestMode) {
+        // One store, so the per-store ingest budget must not become the thing being measured.
+        $config['ingest_rate_limit_per_minute'] = 1000000;
+    }
     $config['customer_auth'] = [
         'enabled' => true, 'code_length' => 6, 'code_ttl_seconds' => 300, 'max_attempts' => 3,
         'codes_per_announcement' => 2, 'issue_window_seconds' => 900, 'max_issues_per_window' => 3,
@@ -95,7 +104,7 @@ try {
     if (file_put_contents($argv[1], $code, LOCK_EX) === false) { throw new RuntimeException('Cannot write temporary config'); }
     @chmod($argv[1], 0600);
     echo json_encode(['config' => $argv[1], 'token' => $token, 'store' => $store, 'invoice' => $invoice,
-        'phone' => $phone, 'otp' => $otpMode],
+        'phone' => $phone, 'otp' => $otpMode, 'ingest' => $ingestMode],
         JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
     exit(0);
 } catch (Throwable $e) {
