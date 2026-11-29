@@ -28,10 +28,10 @@ function Assert-DemoDatabaseOwner([string]$XamppRoot) {
     }
 }
 
-function Assert-DemoWebPortAvailable {
+function Assert-DemoWebPortAvailable([int]$Port = 8080) {
     # Query all local listeners, not just loopback: PHP binds the selected LAN address.
-    $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 8080 })
-    if ($listeners.Count -gt 0) { throw 'Port 8080 is already listening; stop the conflicting server before starting this demo.' }
+    $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq $Port })
+    if ($listeners.Count -gt 0) { throw "Port $Port is already listening; stop the conflicting server before starting this demo." }
 }
 
 function Start-DemoMariaDbIfNeeded([string]$XamppRoot) {

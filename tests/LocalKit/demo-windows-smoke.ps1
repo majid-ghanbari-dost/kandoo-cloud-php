@@ -7,13 +7,13 @@ New-Item -ItemType Directory -Force -Path (Join-Path $mysql 'bin') | Out-Null
 New-Item -ItemType File -Path (Join-Path $mysql 'bin/mysqld.exe') | Out-Null
 New-Item -ItemType File -Path (Join-Path $mysql 'bin/my.ini') | Out-Null
 $script:listenerPath = Join-Path $mysql 'bin/mysqld.exe'
-$script:webBusy = $false; $script:ambiguous = $false
+$script:webBusy = $false; $script:webPort = 8080; $script:ambiguous = $false
 function Get-NetTCPConnection {
     param($LocalPort, $State, $ErrorAction)
     if ($LocalPort -eq 3306) {
         [pscustomobject]@{ LocalAddress='127.0.0.1'; LocalPort=3306; OwningProcess=123 }
         if ($script:ambiguous) { [pscustomobject]@{ LocalAddress='0.0.0.0'; LocalPort=3306; OwningProcess=456 } }
-    } elseif ($script:webBusy) { [pscustomobject]@{ LocalAddress='0.0.0.0'; LocalPort=8080; OwningProcess=456 } }
+    } elseif ($script:webBusy) { [pscustomobject]@{ LocalAddress='0.0.0.0'; LocalPort=$script:webPort; OwningProcess=456 } }
 }
 function Get-Process { param($Id, $ErrorAction) [pscustomobject]@{ Path=$script:listenerPath } }
 $script:portCalls = 0; $script:startCalls = 0; $script:mode = 'running'
@@ -63,7 +63,11 @@ try {
     $script:webBusy = $true
     try { Assert-DemoWebPortAvailable; throw 'Expected busy web port failure' }
     catch { if ($_.Exception.Message -notlike 'Port 8080 is already listening*') { throw } }
-    $script:webBusy = $false
+    $script:webPort = 32123
+    Assert-DemoWebPortAvailable # default still checks 8080, not the synthetic other port
+    try { Assert-DemoWebPortAvailable -Port 32123; throw 'Expected alternate port failure' }
+    catch { if ($_.Exception.Message -notlike 'Port 32123 is already listening*') { throw } }
+    $script:webPort = 8080; $script:webBusy = $false
     $script:listenerPath = Join-Path $temp 'other.exe'
     try { Start-DemoMariaDbIfNeeded $temp; throw 'Expected wrong database owner failure' }
     catch { if ($_.Exception.Message -notlike 'Cannot verify port 3306*') { throw } }
