@@ -151,7 +151,7 @@ with tempfile.TemporaryDirectory(prefix='kandoo-admin-load-') as directory:
     histogram, errors, p95, _ = summarise(f'admin-concurrent-{args.concurrency}', concurrent_results)
     errors += serial_errors
     workers = f'{args.workers} PHP worker process(es)' if args.workers > 1 else 'SINGLE PHP worker'
-    queue_note = ('includes queueing behind the workers' if args.workers == 1
+    queue_note = ('includes queueing behind ONE worker' if args.workers == 1
                   else 'with the queue spread over the workers')
     report = (f'P-34 synthetic admin page (Basic auth + password_verify per request, per-peer budget '
               f'1000/min, MariaDB, loopback, {workers}): serial median={serial_median:.2f}ms per '
