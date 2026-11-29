@@ -17,6 +17,7 @@ use Kandoo\Cloud\Operations\CronHeartbeat;
  *   php bin/preflight.php            human lines, exit 1 if any FAIL
  *   php bin/preflight.php --strict   WARN also fails (go-live gate)
  *   php bin/preflight.php --json     machine-readable result for the operator's log
+ *   php bin/preflight.php --backup-dir=/srv/backups   also validate the real backup directory
  *
  * Passing preflight is NOT deploy approval: HTTPS, proxy configuration, web-server access logs,
  * backup transfer and the pen test stay with the operator (docs/SECURITY-REVIEW-P34.md).
@@ -26,6 +27,13 @@ require dirname(__DIR__).'/src/bootstrap.php';
 
 $strict = in_array('--strict', $argv, true);
 $json = in_array('--json', $argv, true);
+// Optional: the private backup directory the operator actually uses. The runbook's most expensive
+// mistake is a backup directory inside the web root, and this is the only place that can catch it
+// before the first archive is written there.
+$backupDir = null;
+foreach ($argv as $argument) {
+    if (str_starts_with((string) $argument, '--backup-dir=')) { $backupDir = substr((string) $argument, 13); }
+}
 
 /** @var list<array{level:string,name:string,detail:string}> $results */
 $results = [];
@@ -212,6 +220,39 @@ if ($config !== null) {
         }
     } catch (Throwable $e) {
         $fail('database', 'not reachable with the configured credentials ('.get_class($e).')');
+    }
+}
+
+// 6) The backup directory the operator passes on the command line (optional, but decisive).
+if ($backupDir !== null) {
+    $resolved = $backupDir === '' ? false : realpath($backupDir);
+    $publicReal = realpath($root.'/public');
+    $rootReal = realpath($root);
+    if ($resolved === false || !is_dir($resolved)) {
+        $fail('backup_dir', 'does not exist or is not a directory');
+    } else {
+        $insideWebRoot = $publicReal !== false && ($resolved === $publicReal || str_starts_with($resolved, $publicReal.DIRECTORY_SEPARATOR));
+        $insideAppTree = $rootReal !== false && ($resolved === $rootReal || str_starts_with($resolved, $rootReal.DIRECTORY_SEPARATOR));
+        if ($insideWebRoot) {
+            $fail('backup_dir', 'INSIDE the web root — every archive would be downloadable');
+        } elseif ($insideAppTree) {
+            $fail('backup_dir', 'inside the application tree — a deploy/rsync would carry the archives');
+        } elseif (!is_writable($resolved)) {
+            $fail('backup_dir', 'not writable by this account');
+        } else {
+            $pass('backup_dir', 'outside the web root and the application tree, writable');
+        }
+        $mode = @fileperms($resolved);
+        $envForMode = (string) ($config['env'] ?? '');
+        if (is_int($mode)) {
+            $permissions = $mode & 0777;
+            if (($permissions & 0007) !== 0) {
+                $detail = 'other-accessible ('.decoct($permissions).'), backups carry customer data — use 0700/0750';
+                $envForMode === 'production' ? $fail('backup_dir_mode', $detail) : $warn('backup_dir_mode', $detail);
+            } else {
+                $pass('backup_dir_mode', decoct($permissions));
+            }
+        }
     }
 }
 
