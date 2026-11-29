@@ -2,6 +2,27 @@
 
 This document is maintained under standing order SO-01.
 
+## PHP-A continuation — P-36 and local kit (2026-11-28)
+
+- P-32 admin v2 merged in PR #9 (`77b7e92`); CI
+  https://github.com/majid-ghanbari-dost/kandoo-cloud-php/actions/runs/46163906650 green,
+  main https://github.com/majid-ghanbari-dost/kandoo-cloud-php/actions/runs/46164077150 green.
+  Screenshots are synthetic and no admin board pixel-parity is claimed.
+- P-36 follow-up from old PR #10 (`3ea92e0`) was cherry-picked onto current branch; PR #14
+  supersedes #10. Do not merge both independently. The original tag `o17-P-36` was not moved.
+- Local kit: refuse an unverified XAMPP 3306 listener before prompting for root credentials,
+  preflight port 8080, allow 60 seconds to start, close TCP wait handles, improve log guidance;
+  synthetic mocked smoke only, Windows/XAMPP and real LAN/phone E2E remain unverified.
+  Listener checks do not protect against a process changing after inspection and are not a
+  substitute for a trusted PC. No existing database is stopped, deleted or altered by the check.
+- BLOCKED: Hub's demo SMS contains no `/i/<token>` URL, so the requested real Hub-outbox to
+  phone E2E cannot be demonstrated; Cloud synthetic outbox proof is not a substitute. Governance
+  one-line question and decisions still need recording on Kandoo `main` by its owner: this session
+  is restricted to its current PHP branch and cannot push to another repo/branch.
+- Decision for manager log: reject unknown 3306 process rather than transmit the root password;
+  retain recorded units and amounts on the customer page instead of inventing board values.
+
+
 ## MVP-1 / ORDER 17 — PHP-B lane, M-014 standing session (2026-11-28)
 
 Branch `arena/09d00e66-kandoo-cloud-php` from `main` `aa7dbff` (PR #3 merged), one PR (#8).
