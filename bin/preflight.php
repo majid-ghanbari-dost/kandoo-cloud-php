@@ -110,6 +110,39 @@ if ($config !== null) {
     } else {
         $fail('base_url', 'production base_url must be https');
     }
+    // 3b) PHP runtime exposure. The kernel turns throwables into an opaque INTERNAL_ERROR envelope
+    // and logs nothing (§6.6). That only holds while PHP itself is quiet: with display_errors on, a
+    // fatal or notice prints paths and code straight into the response, which is exactly the leak
+    // the kernel avoids; and with log_errors off there is no record at all of a PHP-level failure,
+    // because the kernel deliberately writes none. Read with strtolower, because ini values arrive
+    // as "1", "On" or "" depending on the SAPI.
+    $iniFlag = static fn (string $name): bool => in_array(strtolower(trim((string) ini_get($name))), ['1', 'on', 'yes', 'true'], true);
+    if ($iniFlag('display_errors')) {
+        if ($env === 'production') {
+            $fail('display_errors', 'on — a PHP error prints file paths and code into the response, bypassing the opaque envelope');
+        } else {
+            $warn('display_errors', 'on (tolerated outside production, never on the real host)');
+        }
+    } else {
+        $pass('display_errors', 'off');
+    }
+    if ($iniFlag('log_errors')) {
+        $pass('log_errors', 'on (the only record of a PHP-level failure)');
+    } else {
+        $warn('log_errors', 'off — the kernel logs nothing by design, so a PHP-level failure leaves no trace');
+    }
+    if ($iniFlag('expose_php')) {
+        $warn('expose_php', 'on — the X-Powered-By header announces the PHP version');
+    } else {
+        $pass('expose_php', 'off');
+    }
+    if ($env === 'production' && !$iniFlag('opcache.enable')) {
+        // Not a correctness issue: a cost note that belongs next to the P-34 numbers, which were
+        // measured on the CLI server with opcache disabled.
+        $warn('opcache', 'disabled — every request recompiles; the P-34 latency numbers were measured this way and are optimistic on a host without it');
+    } elseif ($env === 'production') {
+        $pass('opcache', 'enabled');
+    }
     if (($config['customer_auth']['enabled'] ?? false) === true) {
         $readIp = (int) ($config['customer_auth']['read_ip_limit_per_minute'] ?? 120);
         $readSession = (int) ($config['customer_auth']['read_session_limit_per_minute'] ?? 60);

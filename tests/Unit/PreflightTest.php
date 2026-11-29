@@ -97,6 +97,46 @@ final class PreflightTest extends DbTestCase
         }
     }
 
+    /**
+     * The kernel hides throwables and logs nothing (§6.6) — a property that only holds while PHP
+     * itself is quiet. With display_errors on, a fatal prints paths and code into the response, and
+     * with log_errors off a PHP-level failure leaves no record anywhere. Production must refuse the
+     * first outright; both must be visible in the report.
+     */
+    public function testPhpRuntimeExposureIsCheckedAgainstProduction(): void
+    {
+        $config = static::$config;
+        $config['env'] = 'production';
+        $config['base_url'] = 'https://invoice.TEST-example.invalid';
+        // Config::validate refuses the bypass outside development/testing; the CI config sets it.
+        unset($config['replication_auth_bypass']);
+        $directory = sys_get_temp_dir().'/kandoo-preflight-prod-'.bin2hex(random_bytes(6));
+        $this->assertTrue(mkdir($directory, 0700));
+        $configPath = $directory.'/config.php';
+        try {
+            file_put_contents($configPath, "<?php\nreturn ".var_export($config, true).";\n");
+            chmod($configPath, 0600);
+            $env = array_merge($_ENV, ['PATH' => (string) getenv('PATH'), 'KANDOO_CONFIG' => $configPath,
+                'KANDOO_APP_ROOT' => dirname(__DIR__, 2)]);
+            $command = [PHP_BINARY, '-d', 'display_errors=1', '-d', 'expose_php=1', '-d', 'log_errors=0',
+                dirname(__DIR__, 2).'/bin/preflight.php'];
+            $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+            $this->assertIsResource($process, 'preflight CLI must start');
+            fclose($pipes[0]);
+            $output = (string) stream_get_contents($pipes[1]);
+            $error = (string) stream_get_contents($pipes[2]);
+            fclose($pipes[1]); fclose($pipes[2]);
+            $status = proc_close($process);
+            $this->assertSame(1, $status, 'display_errors in production must fail the preflight: '.$output.$error);
+            $this->assertMatchesRegularExpression('/^FAIL\s+display_errors:/m', $output);
+            $this->assertMatchesRegularExpression('/^WARN\s+log_errors:/m', $output);
+            $this->assertMatchesRegularExpression('/^WARN\s+expose_php:/m', $output);
+        } finally {
+            @unlink($configPath);
+            @rmdir($directory);
+        }
+    }
+
     public function testConfigInsideTheWebRootIsAFailure(): void
     {
         $directory = sys_get_temp_dir().'/kandoo-preflight-'.bin2hex(random_bytes(6));
