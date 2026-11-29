@@ -9,7 +9,16 @@ use Kandoo\Cloud\Database;
 /** Prunes only explicitly eligible, expired transient data; never audit or replication data. */
 final class Cleanup
 {
-    public function __construct(private Database $db, private array $settings, private int $issueWindowSeconds = 0) {}
+    /**
+     * @param int $deviceTtlSeconds how long the per-device daily number claims are kept for
+     *                              support/abuse review after the day they belong to
+     */
+    public function __construct(
+        private Database $db,
+        private array $settings,
+        private int $issueWindowSeconds = 0,
+        private int $deviceTtlSeconds = 2592000,
+    ) {}
 
     /** @return array<string,int> */
     public function run(int $now): array
@@ -29,6 +38,14 @@ final class Cleanup
         $q = $pdo->prepare("DELETE l FROM cloud_otp_idempotency_locks l LEFT JOIN cloud_otp_challenges c ON c.idempotency_hash=l.idempotency_hash WHERE l.created_at <= ? AND c.challenge_id IS NULL AND (l.delivery_state IS NULL OR l.delivery_state <> 'pending')");
         $q->execute([$now - $this->settings['idempotency_seconds']]);
         $counts['otp_idempotency_keys'] = $q->rowCount();
+        // Per-device daily number claims are pure rate-limit bookkeeping: CustomerAuth only ever
+        // reads the CURRENT UTC day, so a row for a past day can never affect the limit again.
+        // Without this the table grows by (devices × device_numbers_per_day) every single day.
+        // Rows are kept for device_ttl_seconds after their day for support/abuse review.
+        $dayStart = intdiv($now, 86400) * 86400;
+        $q = $pdo->prepare('DELETE FROM cloud_customer_device_numbers WHERE day_start < ?');
+        $q->execute([$dayStart - max(0, $this->deviceTtlSeconds)]);
+        $counts['device_number_claims'] = $q->rowCount();
         // No delivery-request or confirmed-announcement row is disposable under the ruling.
         $counts['sms_requests'] = 0;
         $counts['confirmed_announcements'] = 0;
