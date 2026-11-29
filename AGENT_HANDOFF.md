@@ -2,6 +2,45 @@
 
 This document is maintained under standing order SO-01.
 
+## MVP-1 / ORDER 17 — PHP-B lane, M-014 standing session #4 (2026-11-29)
+
+Branch `arena/ba47267e-kandoo-cloud-php` from `main` `1df626a`. PHP-B's three backlog items were
+already closed; this session closed the gaps those items left behind and added host-side checks.
+
+**MERGED:** PR #35 → `bc499da` (admin load on 1 vs 4 workers), #36 → `08ac886` (preflight refuses
+`display_errors` in production). PR #37 (ingest throughput) is the third.
+
+**Admin, now on record with and without a queue:** same load twice in one run — 1 worker: serial
+median 53.56 ms, concurrency-5 p95 269.56 ms; 4 workers: serial median 53.48 ms, p95 161.75 ms.
+Spreading the queue cuts p95 ~40% and still leaves ~3x the bcrypt cost, which is the honest shape of
+a CPU-bound page. Built-in-server workers are not php-fpm.
+
+**Ingest throughput (the caveat, measured):** 4 independent chains, 1 entry per batch, 4 workers,
+one run → 60 accepted batches in 0.14 s ≈ **425 accepted batches/s**, per-batch median 6.82 ms,
+p95 22.03 ms, every chain watermark advanced by exactly 15. New: `load-customer-seed.php`
+`ingest-multi`, `tools/dev/load-ingest-parallel.py`. Loopback on a shared runner — not php-fpm,
+not plan-E1 capacity.
+
+**Host kit:** `bin/preflight.php` now checks PHP's own exposure, not just the app's — `display_errors`
+on is a **FAIL** in production (a PHP fatal prints paths and code into the response, which is exactly
+what the opaque envelope exists to prevent) and a WARN elsewhere; `log_errors` off, `expose_php` on
+and `opcache` off in production are WARNs (the last one because the P-34 numbers were measured with
+opcache disabled, so they are pessimistic, not optimistic). Proven by
+`PreflightTest::testPhpRuntimeExposureIsCheckedAgainstProduction`, which runs a production clone of
+the CI config and requires the FAIL. Gotcha recorded: `Config::validate` refuses
+`replication_auth_bypass` outside development/testing, and `tests/ci/write-config.php` sets it — a
+"production" clone has to unset it or preflight never reaches the runtime checks.
+
+**Also this session:** `tests/Unit/IngestBatchFactoryTest.php` landed inside PR #35's merge commit
+(an untracked file swept into the branch before the PR body was written) — it is on `main` and green
+in both jobs, but its PR description does not mention it. Five cases pin the harness's hashes, chain
+contiguity, start watermark, batch-id shape and the tamper case.
+
+**Waiting on C-DESIGN:** the shared visual system is not published yet (no `assets/brand/`, no token
+package; Kandoo PR #86 "title bar colors + window sizes" is still open). The standing instruction is
+to align the public-facing cloud pages when it lands — the page itself is PHP-A's `src/Http/Html.php`
+(and `Q-P36-01` there is still open), so that alignment needs PHP-A's lane or an explicit handover.
+
 ## MVP-1 / ORDER 17 — PHP-B lane, M-014 standing session #3 (2026-11-29)
 
 Branch `arena/ad9f6bac-kandoo-cloud-php` from `main` `cdd362d`. The PHP-B section is empty and was
