@@ -8,9 +8,10 @@ Branch `arena/ad9f6bac-kandoo-cloud-php` from `main` `cdd362d`. The PHP-B sectio
 already closed; this session finished the measurement work the review had left open and took the
 ANY AGENT documentation item.
 
-**MERGED:** PR #22 → `a74c221` (CI 46259060805), PR #24 → `68d8b12` (CI 46259777022), PR #26 →
-`30656ab` (CI 46263261646). PR #21 was closed as superseded by #22 (its branch became unwritable
-once its own PR merged; same content, re-landed). `main` green at each step.
+**MERGED:** PR #22 → `a74c221` (CI 46259060805), #24 → `68d8b12` (46259777022), #26 → `30656ab`
+(46263261646), #28 → `247cb3f` (46264120328), #29 → `29c8825` (46265107415), #30 → `a819b8e`
+(46266130590), #31 → `33c936a` (46266702713). PR #21 was closed as superseded by #22 (its branch
+became unwritable once its own PR merged; same content, re-landed). `main` green at each step.
 
 **Every P-34 load path now has a local number with its boundary stated** (loopback, shared runner,
 single PHP worker — none of it a capacity or security claim):
@@ -28,6 +29,16 @@ mode), `load-ingest-accept.py`, `ingest-batch-maker.php`, `IngestBatchFactory.ph
 `Class: message at file:line`, because the kernel hides throwables (U11) and logs nothing (§6.6)).
 The ingest seed now clears that store's `cloud_entries`/`cloud_batches` in ingest mode — resetting
 `accepted_through_seq` to 0 over leftover rows produced `1062 Duplicate entry …-1 for key 'PRIMARY'`.
+
+**Retry contract, measured not assumed:** the write-path harness replays the last accepted batch
+with the same `batch_id` and requires `DUPLICATE`, `ingested_count 0` and an unchanged watermark
+(§5, CLOUD-005) — a real-MariaDB over-HTTP check, not the golden replay.
+
+**ANY AGENT pair reviews filed (not edited — PM-32):** `Q-REVIEW-PR27.md` (fixed port 8080 can flake
+the Windows kit runner; the new Windows workflow has no `paths:` filter), `Q-REVIEW-PR80.md` (two
+per-workflow run numbers stamped into one release body, first match wins → the advertised version can
+move backwards and a real update reads as "up to date"), `Q-REVIEW-PR79.md` (RLM/LRM/ZWNJ inside a
+number, `0098`+ten digits, `.`/`,` separators still let an Iranian mobile reach the log).
 
 **ANY AGENT (RUN-LOCAL correctness, cloud half):** `demo-setup.php check` and the launcher now print
 the exact `api_base_url` (root-mounted, no path, no trailing slash) and the phone-side
