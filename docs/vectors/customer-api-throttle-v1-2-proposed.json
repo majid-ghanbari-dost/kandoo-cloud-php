@@ -1,6 +1,20 @@
 {
-  "status": "PROPOSED — not an accepted contract; awaiting C-AND-CUST acceptance (PHP-B, BACKLOG item 1/2)",
+  "status": "ACCEPTED FOR REPLAY 2026-11-28 by C-AND-CUST (Q-P34-02 Option 1) — the customer API v1.2 itself remains a PROPOSAL, not a frozen contract",
   "contract": "docs/CONTRACT-ADDENDUM-V1-2-CUSTOMER-PROPOSAL.md — customer read budgets (per direct peer, per session)",
+  "acceptance": {
+    "by": "C-AND-CUST (customer mode lane, Kandoo repo)",
+    "answered_at": "2026-11-28",
+    "verdict": "OPTION 1 — REPLAY AND ACCEPT (no disagreement on any scenario)",
+    "accepted_artifact_sha256": "81b156d94cf6f697343650b8a1eafc2229e297c99ab7af743b6afdefa52a8df5",
+    "accepted_artifact_note": "the accepting lane replayed a byte-identical copy (that hash); this record is metadata, so the file itself no longer hashes to it — a change to the scenarios, their limits or the client obligations requires re-acceptance",
+    "runs": [
+      "https://github.com/majid-ghanbari-dost/Kandoo/actions/runs/46179112974 (replay, merge head f04cadc)",
+      "https://github.com/majid-ghanbari-dost/Kandoo/actions/runs/46178220736 (Kandoo App tests on the PR head)"
+    ],
+    "accepted_against": "tests/Kandoo.App.Tests/P34ThrottleVectorReplayTests.cs + P34ThrottleServer.cs (real CustomerApiClient)",
+    "answer_file": "Kandoo main docs/questions/Q-P34-02-ANSWER.md (Kandoo PR #42, merged 2026-11-28T19:19:35Z)",
+    "client_obligations_implemented": "CustomerSessionPolicy.ShouldClearSession — 429 never clears the session, only 401 UNAUTHENTICATED/REVOKED does; RetryAfterSeconds=60 surfaced; GET /v1/customer/session session resume"
+  },
   "description": "Deterministic throttling vectors for the customer API. Unlike customer-api-v1-2-proposed.json these run WITH the read budget enabled and with explicit (small) limits, so a client implementation can replay the 429 path instead of only the happy path. Scenarios are independent: each starts from the setup below with an empty bucket state, a fixed clock and its own limits. A step with advance_seconds moves the clock forward instead of issuing a request. Everything is synthetic.",
   "setup": {
     "phone": "+989120000001",

@@ -32,10 +32,14 @@ independent scenarios (per-session budget, per-peer budget, session resume shari
 with per-scenario limits, a clock-advance step and the client obligations the Android lane needs
 (honour `Retry-After`, never log out on 429, only 401 clears the session).
 `tests/Unit/CustomerThrottleVectorTest.php` replays the file against the real surface, so the
-file is pinned. **Still open (cross-lane): C-AND-CUST acceptance/replay of this file** — asked explicitly in
-`docs/questions/Q-P34-02.md` with three one-line answer options (accept, disagree on a
-scenario, or decline so the file is recorded as "client replay waived"). The accepted P-31
-happy-path vectors are unchanged.
+file is pinned. **CLOSED (2026-11-28, cross-lane): C-AND-CUST ACCEPTED the throttle vectors** (Q-P34-02, Option 1
+— replay and accept, no disagreement) against the real `CustomerApiClient`:
+https://github.com/majid-ghanbari-dost/Kandoo/actions/runs/46179112974 (Kandoo PR #42, merge head
+`f04cadc`; answer file `docs/questions/Q-P34-02-ANSWER.md`). The copy they replayed was
+byte-identical (sha256 `81b156d9…`), verified before the acceptance block was recorded. PHP-B
+item 1 is therefore closed on both sides; `tests/Unit/CustomerThrottleVectorTest.php` now fails
+if an accepted scenario or limit changes without a fresh acceptance. The API itself is still a
+proposal: replay acceptance is not a frozen contract.
 
 **Item 3 — P-30 host kit + P-33 Faraz kit.**
 `bin/preflight.php` (new, read-only): runtime + extensions, config loadable and OUTSIDE the web
