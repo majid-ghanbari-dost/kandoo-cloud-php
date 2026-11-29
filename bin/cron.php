@@ -36,7 +36,9 @@ try {
     $now = time();
     $currentWindow = intdiv($now, 60) * 60;
     $gateway->pruneRateBuckets($currentWindow - 60); // keep current + previous window
-    $counts = (new Cleanup($db, $config->get('retention'), $config->get('customer_auth')['issue_window_seconds'] ?? 0))->run($now);
+    $counts = (new Cleanup($db, $config->get('retention'),
+        (int) ($config->get('customer_auth')['issue_window_seconds'] ?? 0),
+        (int) ($config->get('customer_auth')['device_ttl_seconds'] ?? 2592000)))->run($now);
     (new CronHeartbeat($db))->recordSuccess(time()); // only after all maintenance succeeds
     fwrite(STDOUT, gmdate('c', $now) . ' retention '.json_encode($counts, JSON_THROW_ON_ERROR) . PHP_EOL);
     exit(0);

@@ -40,6 +40,8 @@ final class PreflightTest extends DbTestCase
             $this->assertMatchesRegularExpression('/^PASS\s+'.$check.':/m', $output, 'check '.$check);
         }
         $this->assertStringContainsString('Passing preflight is not deploy approval', $output);
+        // The backup directory is only checked when the operator names it.
+        $this->assertStringNotContainsString('backup_dir', $output, 'no backup check without --backup-dir');
         // No configured secret may surface: not the DB password, not the OTP pepper.
         $secret = (string) (self::$config['db']['pass'] ?? '');
         if ($secret !== '') { $this->assertStringNotContainsString($secret, $output.$error, 'database password leaked'); }
@@ -60,6 +62,39 @@ final class PreflightTest extends DbTestCase
         [$status, $strictOutput, $error] = $this->runCli(['--strict']);
         $this->assertSame(1, $status, 'strict mode must fail while a warning remains: '.$strictOutput.$error);
         $this->assertStringContainsString('PREFLIGHT FAIL (0 fail', $strictOutput);
+    }
+
+    /** A backup directory inside public/ is the runbook's most expensive mistake: every archive is downloadable. */
+    public function testBackupDirectoryInsideTheWebRootIsAFailure(): void
+    {
+        $root = sys_get_temp_dir().'/kandoo-preflight-bk-'.bin2hex(random_bytes(6));
+        $this->assertTrue(mkdir($root.'/public/backups', 0700, true));
+        $config = (string) file_get_contents(Config::defaultPath());
+        try {
+            file_put_contents($root.'/public/index.php', "<?php echo 'ok';");
+            file_put_contents($root.'/config.php', $config);
+            chmod($root.'/config.php', 0600);
+            [$status, $output, $error] = $this->runCli(['--backup-dir='.$root.'/public/backups'],
+                ['KANDOO_APP_ROOT' => $root, 'KANDOO_CONFIG' => $root.'/config.php']);
+            $this->assertSame(1, $status, 'a backup directory in the web root must fail: '.$output.$error);
+            $this->assertMatchesRegularExpression('/^FAIL\s+backup_dir:.*INSIDE the web root/m', $output);
+            // …and the same directory outside the tree passes, so the check is not just "always red".
+            $outside = sys_get_temp_dir().'/kandoo-preflight-safe-'.bin2hex(random_bytes(6));
+            $this->assertTrue(mkdir($outside, 0700));
+            try {
+                [$status, $output, $error] = $this->runCli(['--backup-dir='.$outside],
+                    ['KANDOO_APP_ROOT' => $root, 'KANDOO_CONFIG' => $root.'/config.php']);
+                $this->assertMatchesRegularExpression('/^PASS\s+backup_dir:/m', $output, 'outside tree: '.$output.$error);
+            } finally {
+                rmdir($outside);
+            }
+        } finally {
+            @unlink($root.'/config.php');
+            @unlink($root.'/public/index.php');
+            @rmdir($root.'/public/backups');
+            @rmdir($root.'/public');
+            @rmdir($root);
+        }
     }
 
     public function testConfigInsideTheWebRootIsAFailure(): void
