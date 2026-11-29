@@ -23,6 +23,11 @@ function Test-DemoDatabasePort {
     if ($script:mode -eq 'starts') { return $script:portCalls -ge 3 }
     return $false
 }
+function Read-Host {
+    param($Prompt, [switch]$AsSecureString)
+    if ($Prompt -like 'XAMPP MariaDB root password*') { return (ConvertTo-SecureString 'TEST-synthetic-secret' -AsPlainText -Force) }
+    throw 'TEST synthetic interrupted admin prompt'
+}
 function Start-Process {
     param($FilePath, $ArgumentList, $WorkingDirectory, $WindowStyle)
     $script:startCalls++
@@ -31,6 +36,10 @@ function Start-Process {
 }
 function Start-Sleep { param($Milliseconds) }
 try {
+    try { Invoke-DemoProvision 'unused' 'unused' '10.0.0.1'; throw 'Expected prompt interruption' }
+    catch { if ($_.Exception.Message -ne 'TEST synthetic interrupted admin prompt') { throw } }
+    if (Test-Path Env:KANDOO_DEMO_DB_ROOT_PASSWORD) { throw 'Root password survived interrupted prompt' }
+    if (Test-Path Env:KANDOO_DEMO_ADMIN_PASSWORD) { throw 'Admin password survived interrupted prompt' }
     Assert-DemoWebPortAvailable
     $script:webBusy = $true
     try { Assert-DemoWebPortAvailable; throw 'Expected busy web port failure' }

@@ -65,7 +65,7 @@ try {
         $db=new Database($config); $gateway=new MariaDbGateway($db);
         $store=$gateway->findStore($credentials['store_id']); $device=$gateway->findDevice($credentials['device_id']);
         if ((new Migrator($db))->pending() !== [] || $store===null || $device===null || !$gateway->isAdminEnabled()
-            || $device['store_id']!==$credentials['store_id'] || !hash_equals($device['secret_sha256'],hash('sha256',$credentials['device_secret']))) { throw new RuntimeException('Demo self-test failed'); }
+            || $device['store_id']!==$credentials['store_id'] || $device['revoked_at'] !== null || !hash_equals($device['secret_sha256'],hash('sha256',$credentials['device_secret']))) { throw new RuntimeException('Demo self-test failed'); }
         echo "SELFTEST PASS: database, migrations, admin, store, device key, real SMS disabled.\n";
         echo 'LAN: '.$config['base_url']."\n";
         // The values the customer app and the phone need. The API routes are mounted at the root

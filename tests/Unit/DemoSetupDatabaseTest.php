@@ -64,6 +64,15 @@ final class DemoSetupDatabaseTest extends DbTestCase
             $this->assertSame(0,$status,$output.$error);
             $this->assertSame(1234567890,(int)$root->query("SELECT completed_at FROM `$restoreDb`.cloud_cron_heartbeat WHERE id=1")->fetchColumn());
             $this->assertSame((int)$root->query("SELECT COUNT(*) FROM `$demoName`.schema_migrations")->fetchColumn(),(int)$root->query("SELECT COUNT(*) FROM `$restoreDb`.schema_migrations")->fetchColumn());
+            // Revocation means the provisioned Hub key can no longer authenticate: self-test must fail.
+            $credentials=json_decode((string)file_get_contents($directory.'/hub-credentials.json'),true,512,JSON_THROW_ON_ERROR);
+            $revoke=$root->prepare("UPDATE `$demoName`.cloud_replication_devices SET revoked_at = ? WHERE device_id = ?");
+            $revoke->execute(['2026-01-02 00:00:00', $credentials['device_id']]);
+            $this->assertSame(1,$revoke->rowCount());
+            [$status,$output,$error]=$run([PHP_BINARY,$installer,'check']);
+            $this->assertNotSame(0,$status,'A revoked synthetic Hub device must fail self-test');
+            $this->assertStringNotContainsString('SELFTEST PASS',$output);
+
         } finally {
             if ($backupFile !== null && is_file($backupFile)) { unlink($backupFile); }
             if (is_dir($backups)) { rmdir($backups); }
