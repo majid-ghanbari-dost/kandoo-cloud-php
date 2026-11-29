@@ -2,6 +2,46 @@
 
 This document is maintained under standing order SO-01.
 
+## MVP-1 / ORDER 17 — PHP-B lane, M-014 standing session #3 (2026-11-29)
+
+Branch `arena/ad9f6bac-kandoo-cloud-php` from `main` `cdd362d`. The PHP-B section is empty and was
+already closed; this session finished the measurement work the review had left open and took the
+ANY AGENT documentation item.
+
+**MERGED:** PR #22 → `a74c221` (CI 46259060805), PR #24 → `68d8b12` (CI 46259777022), PR #26 →
+`30656ab` (CI 46263261646). PR #21 was closed as superseded by #22 (its branch became unwritable
+once its own PR merged; same content, re-landed). `main` green at each step.
+
+**Every P-34 load path now has a local number with its boundary stated** (loopback, shared runner,
+single PHP worker — none of it a capacity or security claim):
+| path | number | boundary |
+|---|---|---|
+| customer read | p95 44.94 ms; throttle overhead +33…53 ms | no host parameters |
+| OTP verify | p95 27–34 ms | dry-run transport, no provider delivery |
+| ingest auth+parse | p95 18–24 ms | stops before acceptance |
+| ingest **accepted write** | **median 4.81 ms, p95 18.73 ms per batch**, watermark 1→21, 0 rejections | 1 entry/batch, serial chain by contract |
+| admin | **serial median 61.28 ms (bcrypt cost)**, concurrency-5 p95 303.42 ms (queue) | one worker; wrong-password path is a unit test |
+
+**New harnesses (all in `tools/dev/`, each wired into `ci.yml`):** `load-admin.py` (+ `admin` seed
+mode), `load-ingest-accept.py`, `ingest-batch-maker.php`, `IngestBatchFactory.php`,
+`ingest-write-diag.php` (a canary that calls the same `IngestService` and prints
+`Class: message at file:line`, because the kernel hides throwables (U11) and logs nothing (§6.6)).
+The ingest seed now clears that store's `cloud_entries`/`cloud_batches` in ingest mode — resetting
+`accepted_through_seq` to 0 over leftover rows produced `1062 Duplicate entry …-1 for key 'PRIMARY'`.
+
+**ANY AGENT (RUN-LOCAL correctness, cloud half):** `demo-setup.php check` and the launcher now print
+the exact `api_base_url` (root-mounted, no path, no trailing slash) and the phone-side
+`/health` check; `DemoSetupDatabaseTest` pins both lines. `docs/questions/Q-C-PLAT-04.md` files the
+`RUN-LOCAL.md` defect: step 5 says "همان نشانی گام ۲" but step 2 has no address, and port 8080
+belongs to a script the guide never names. `docs/questions/Q-REVIEW-PR27.md` is the pair review of
+PR #27 (fixed port 8080 can flake a Windows runner; a `paths:` filter would save runner minutes).
+
+**Still open, honestly labelled:** the customer page `/i/<token>` (PHP-A, P-36) and `Q-P36-01`; the
+Hub SMS body still carries no customer link (`RUN-LOCAL` GAP, C-PLAT lane); multi-worker/real-host
+numbers, a 50-entry batch, distributed attacker, proxy/logging/HTTPS on the real host, and pen test
+all remain NOT-VERIFIED; PO-OWN-1..4 and Android E2E unchanged. No new tag (`o17-*` unmoved; tagging
+`main` is forbidden).
+
 ## MVP-1 / ORDER 17 — PHP-B lane, M-014 standing session #2 (2026-11-29)
 
 Branch `arena/4d30ae59-kandoo-cloud-php` from `main` `2f30276`. **The PHP-B backlog is finished on
