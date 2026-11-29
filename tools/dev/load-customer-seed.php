@@ -94,6 +94,13 @@ try {
         'line_items' => '[]', 'customer_phone' => $phone,
     ]);
     $pdo = $db->pdo();
+    if ($ingestMode) {
+        // The ingest harness reuses this ONE fixed store id. The CI job's database is shared with
+        // the other synthetic steps, so leftover cloud_entries rows from any earlier run would
+        // collide on (store_id, operation_seq) the moment seedStore resets the watermark to 0.
+        $pdo->prepare('DELETE FROM cloud_batches WHERE store_id = ?')->execute([$store]);
+        $pdo->prepare('DELETE FROM cloud_entries WHERE store_id = ?')->execute([$store]);
+    }
     $pdo->exec('DELETE FROM customer_read_rate_buckets');
     $insert = $pdo->prepare('INSERT INTO cloud_customer_sessions (token_hash,phone,expires_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE phone=VALUES(phone), expires_at=VALUES(expires_at)');
     $insert->execute([OtpSecrets::sessionHash($token), $phone, time() + 1800]);
