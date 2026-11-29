@@ -20,7 +20,7 @@ use Kandoo\Cloud\Json\Parser;
  * Usage: php tools/dev/ingest-batch-maker.php <store> <writer_device> <device> <entries_per_batch> <batches> [start_seq] [start_prev_hash]
  */
 
-require dirname(__DIR__) . '/src/bootstrap.php';
+require dirname(__DIR__, 2) . '/src/bootstrap.php';
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
