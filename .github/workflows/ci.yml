@@ -208,6 +208,10 @@ jobs:
         if: matrix.php == '8.1'
         run: python3 tools/dev/load-admin.py --concurrency 5 --requests 50 --github-notice
 
+      - name: Ingest accepted-batch write path (PHP-B P-34, local only, synthetic chain)
+        if: matrix.php == '8.1'
+        run: python3 tools/dev/load-ingest-accept.py --batches 20 --entries-per-batch 1 --github-notice
+
       - name: Local kit PowerShell launch-decision smoke (synthetic; no server started)
         if: matrix.php == '8.1'
         shell: pwsh

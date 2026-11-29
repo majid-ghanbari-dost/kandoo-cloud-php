@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix='kandoo-ingest-load-') as directory:
     report = (f'P-34 synthetic ingest auth+parse (device secret compared, body deliberately malformed, '
               f'MariaDB, loopback, single PHP worker): requests={args.requests}, concurrency={args.concurrency}, '
               f'5xx/connection errors={errors}, p95={p95:.2f}ms, responses={json.dumps(histogram, sort_keys=True)}; '
-              f'auth+parse only — the accepted-batch write path is NOT measured; not production capacity')
+              f'auth+parse only — the accepted-batch write path is measured separately by load-ingest-accept.py; not production capacity')
     print(report, flush=True)
     if args.github_notice:
         print('::notice title=P-34 ingest auth+parse load measurement::' + report, flush=True)
