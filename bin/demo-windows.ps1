@@ -86,6 +86,7 @@ if ($LASTEXITCODE -ne 0 -or !$address) { throw 'Cannot determine demo address.' 
 $env:KANDOO_CONFIG = $config
 $env:KANDOO_BLOCK_REAL_SMS = '1'
 Write-Host "Local demo running at http://$address/ (Ctrl+C to stop). Admin is owner computer only."
+Write-Host ('Phone check: open http://' + $address + '/health - it must show {"status":"ok"} (customer app base URL: http://' + $address + ', no path).')
 # PHP's built-in access log includes paths/tokens. Discard it, never write it to a log file.
 try { & $php -S $address -t (Join-Path $root 'public') (Join-Path $root 'public\index.php') 2>$null }
 finally { Remove-Item Env:KANDOO_CONFIG, Env:KANDOO_BLOCK_REAL_SMS -ErrorAction SilentlyContinue }

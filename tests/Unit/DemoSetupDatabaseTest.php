@@ -34,6 +34,12 @@ final class DemoSetupDatabaseTest extends DbTestCase
             $before=hash_file('sha256',$directory.'/config.php');
             [$status,$output,$error]=$run([PHP_BINARY,$installer,'check']);
             $this->assertSame(0,$status,$output.$error); $this->assertStringContainsString('SELFTEST PASS',$output);
+            // RUN-LOCAL step 5 hands these values to the owner's phone and to the customer app, so
+            // the kit must print them exactly: root-mounted API, no path, no trailing slash.
+            $this->assertNull(parse_url((string)$config['base_url'],PHP_URL_PATH));
+            $this->assertStringEndsNotWith('/',(string)$config['base_url']);
+            $this->assertStringContainsString('Customer app api_base_url (exact, no path, no trailing slash): '.$config['base_url'],$output);
+            $this->assertStringContainsString('Phone check before blaming the page: '.$config['base_url'].'/health must return {"status":"ok"}',$output);
             [$status]=$run([PHP_BINARY,$installer,'setup','192.168.1.9','8080']);
             $this->assertNotSame(0,$status); $this->assertSame($before,hash_file('sha256',$directory.'/config.php'));
             // XAMPP-like dry-run: same PHP/MariaDB demo setup and isolated CLI backup, on Linux CI (not Windows XAMPP).
