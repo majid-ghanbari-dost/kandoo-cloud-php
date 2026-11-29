@@ -19,7 +19,7 @@ single PHP worker — none of it a capacity or security claim):
 | customer read | p95 44.94 ms; throttle overhead +33…53 ms | no host parameters |
 | OTP verify | p95 27–34 ms | dry-run transport, no provider delivery |
 | ingest auth+parse | p95 18–24 ms | stops before acceptance |
-| ingest **accepted write** | **median 4.81 ms, p95 18.73 ms per batch**, watermark 1→21, 0 rejections | 1 entry/batch, serial chain by contract |
+| ingest **accepted write** | **median 3.76 ms, p95 19.11 ms** (20×1-entry), **median 6.37 ms, p95 149.73 ms** (5×5-entry, n=5 so p95 = max), duplicate replay = DUPLICATE/0/unmoved | serial chain by contract; 50-entry batches and multi-worker hosts unmeasured |
 | admin | **serial median 61.28 ms (bcrypt cost)**, concurrency-5 p95 303.42 ms (queue) | one worker; wrong-password path is a unit test |
 
 **New harnesses (all in `tools/dev/`, each wired into `ci.yml`):** `load-admin.py` (+ `admin` seed
