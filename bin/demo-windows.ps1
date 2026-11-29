@@ -51,6 +51,24 @@ function Start-DemoMariaDbIfNeeded([string]$XamppRoot) {
     throw 'MariaDB did not start on 127.0.0.1:3306; inspect C:\xampp\mysql\data\*.err. No database was deleted.'
 }
 
+# Keep plaintext credentials scoped to provisioning even if either prompt is interrupted.
+function Invoke-DemoProvision([string]$Php, [string]$Setup, [string]$Ip) {
+    try {
+        $env:KANDOO_DEMO_DB_ROOT_PASSWORD = Read-Host 'XAMPP MariaDB root password (input hidden)' -AsSecureString | ForEach-Object {
+            $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($_)
+            try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+        }
+        $env:KANDOO_DEMO_ADMIN_PASSWORD = Read-Host 'New admin password, 12+ characters (input hidden)' -AsSecureString | ForEach-Object {
+            $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($_)
+            try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+        }
+        & $Php $Setup setup $Ip 8080
+        if ($LASTEXITCODE -ne 0) { throw 'Setup failed; see guide. No database was deleted.' }
+    } finally {
+        Remove-Item Env:KANDOO_DEMO_DB_ROOT_PASSWORD, Env:KANDOO_DEMO_ADMIN_PASSWORD -ErrorAction SilentlyContinue
+    }
+}
+
 if ($TestLibraryOnly) { return }
 $root = Split-Path -Parent $PSScriptRoot
 $xampp = 'C:\xampp'
@@ -68,16 +86,7 @@ if (!(Test-Path -LiteralPath $config)) {
     & icacls.exe $demo /inheritance:r /grant:r "*${sid}:(OI)(CI)F" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Cannot protect the demo directory; stopping.' }
     $ip = Read-Host 'Private IPv4 address of this computer (10.x / 172.16-31.x / 192.168.x)'
-    $env:KANDOO_DEMO_DB_ROOT_PASSWORD = Read-Host 'XAMPP MariaDB root password (input hidden)' -AsSecureString | ForEach-Object {
-        $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($_)
-        try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
-    }
-    $env:KANDOO_DEMO_ADMIN_PASSWORD = Read-Host 'New admin password, 12+ characters (input hidden)' -AsSecureString | ForEach-Object {
-        $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($_)
-        try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
-    }
-    try { & $php $setup setup $ip 8080; if ($LASTEXITCODE -ne 0) { throw 'Setup failed; see guide. No database was deleted.' } }
-    finally { Remove-Item Env:KANDOO_DEMO_DB_ROOT_PASSWORD, Env:KANDOO_DEMO_ADMIN_PASSWORD -ErrorAction SilentlyContinue }
+    Invoke-DemoProvision $php $setup $ip
 }
 & $php $setup check
 if ($LASTEXITCODE -ne 0) { throw 'Self-test failed; server not started.' }
