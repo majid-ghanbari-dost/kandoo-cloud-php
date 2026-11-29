@@ -136,4 +136,47 @@ final class AdminV2Test extends TestCase
         $this->assertStringNotContainsString('<script>synthetic</script>', $page->body());
     }
 
+    public function testStyleNonceMatchesPolicyAndChangesAcrossResponses(): void
+    {
+        [$config, $gateway] = $this->enabled('TEST-admin-pass');
+        $service = new AdminService($config, $gateway);
+        $request = new Request('GET', '/admin', ['authorization' => 'Basic ' . base64_encode('admin:TEST-admin-pass')]);
+        $nonces = [];
+        for ($i = 0; $i < 2; ++$i) {
+            $response = $service->handle($request);
+            $this->assertSame(200, $response->status());
+            $this->assertSame(1, preg_match("/style-src 'nonce-([^']+)'/", (string) $response->header('Content-Security-Policy'), $policy));
+            $this->assertStringContainsString('<style nonce="' . $policy[1] . '">', $response->body());
+            $this->assertStringContainsString("default-src 'none'", (string) $response->header('Content-Security-Policy'));
+            $this->assertStringNotContainsString("'unsafe-inline'", (string) $response->header('Content-Security-Policy'));
+            $nonces[] = $policy[1];
+        }
+        $this->assertNotSame($nonces[0], $nonces[1]);
+    }
+
+    public function testBudgetResetRequiresAuthorizationAndCsrfBeforeCallingCallback(): void
+    {
+        [$config, $gateway] = $this->enabled('TEST-admin-pass');
+        $calls = [];
+        $service = new AdminService($config, $gateway, static function (string $phone) use (&$calls): bool {
+            $calls[] = $phone;
+            return $phone === '+989120000001'; // synthetic number
+        });
+        $authorization = 'Basic ' . base64_encode('admin:TEST-admin-pass');
+        $csrf = $this->csrfOf($service, $authorization);
+        $body = http_build_query(['csrf' => $csrf, 'action' => 'reset_budget', 'phone' => '+989120000001']);
+        $headers = ['authorization' => $authorization, 'cookie' => 'kandoo_admin_csrf=' . $csrf, 'origin' => 'https://TEST.invalid'];
+        $this->assertSame(401, $service->handle(new Request('POST', '/admin', ['cookie' => $headers['cookie'], 'origin' => $headers['origin']], [], $body))->status());
+        $badOrigin = $headers; $badOrigin['origin'] = 'https://attacker.invalid';
+        $this->assertSame(403, $service->handle(new Request('POST', '/admin', $badOrigin, [], $body))->status());
+        $badCookie = $headers; $badCookie['cookie'] = 'kandoo_admin_csrf=bad';
+        $this->assertSame(403, $service->handle(new Request('POST', '/admin', $badCookie, [], $body))->status());
+        $this->assertSame([], $calls);
+        $this->assertSame(200, $service->handle(new Request('POST', '/admin', $headers, [], $body))->status());
+        $this->assertSame(['+989120000001'], $calls);
+        $badPhone = http_build_query(['csrf' => $csrf, 'action' => 'reset_budget', 'phone' => ['invalid']]);
+        $this->assertSame(400, $service->handle(new Request('POST', '/admin', $headers, [], $badPhone))->status());
+        $this->assertCount(1, $calls);
+    }
+
 }
