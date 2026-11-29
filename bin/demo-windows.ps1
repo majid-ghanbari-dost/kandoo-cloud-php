@@ -9,11 +9,33 @@ function Test-DemoDatabasePort {
         if (!$pending.AsyncWaitHandle.WaitOne(500)) { return $false }
         $client.EndConnect($pending)
         return $true
-    } catch { return $false } finally { $client.Dispose() }
+    } catch { return $false } finally {
+        if ($pending) { $pending.AsyncWaitHandle.Close() }
+        $client.Dispose()
+    }
+}
+
+# A TCP accept alone is not proof of the database identity. Fail closed before asking for credentials.
+function Assert-DemoDatabaseOwner([string]$XamppRoot) {
+    $expected = [IO.Path]::GetFullPath((Join-Path $XamppRoot 'mysql\bin\mysqld.exe'))
+    try {
+        $listeners = @(Get-NetTCPConnection -LocalPort 3306 -State Listen -ErrorAction Stop | Where-Object { $_.LocalAddress -in @('127.0.0.1', '0.0.0.0') })
+        if ($listeners.Count -ne 1) { throw 'Ambiguous database listener' }
+        $actual = (Get-Process -Id $listeners[0].OwningProcess -ErrorAction Stop).Path
+        if (!$actual -or ![string]::Equals([IO.Path]::GetFullPath($actual), $expected, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected database process' }
+    } catch {
+        throw 'Cannot verify port 3306 belongs to C:\xampp\mysql\bin\mysqld.exe; stop and inspect the listener before entering credentials.'
+    }
+}
+
+function Assert-DemoWebPortAvailable {
+    # Query all local listeners, not just loopback: PHP binds the selected LAN address.
+    $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 8080 })
+    if ($listeners.Count -gt 0) { throw 'Port 8080 is already listening; stop the conflicting server before starting this demo.' }
 }
 
 function Start-DemoMariaDbIfNeeded([string]$XamppRoot) {
-    if (Test-DemoDatabasePort) { return }
+    if (Test-DemoDatabasePort) { Assert-DemoDatabaseOwner $XamppRoot; return }
     $mysqlRoot = Join-Path $XamppRoot 'mysql'
     $binary = Join-Path $mysqlRoot 'bin\mysqld.exe'
     $ini = Join-Path $mysqlRoot 'bin\my.ini'
@@ -22,11 +44,11 @@ function Start-DemoMariaDbIfNeeded([string]$XamppRoot) {
     }
     Write-Host 'Starting the XAMPP MariaDB server; an existing instance is never stopped.'
     Start-Process -FilePath $binary -ArgumentList @("--defaults-file=`"$ini`"", '--standalone') -WorkingDirectory $mysqlRoot -WindowStyle Hidden | Out-Null
-    for ($attempt = 0; $attempt -lt 40; $attempt++) {
-        if (Test-DemoDatabasePort) { return }
+    for ($attempt = 0; $attempt -lt 120; $attempt++) {
+        if (Test-DemoDatabasePort) { Assert-DemoDatabaseOwner $XamppRoot; return }
         Start-Sleep -Milliseconds 500
     }
-    throw 'MariaDB did not start on 127.0.0.1:3306; inspect XAMPP logs. No database was deleted.'
+    throw 'MariaDB did not start on 127.0.0.1:3306; inspect C:\xampp\mysql\data\*.err. No database was deleted.'
 }
 
 if ($TestLibraryOnly) { return }
@@ -34,6 +56,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $xampp = 'C:\xampp'
 $php = Join-Path $xampp 'php\php.exe'
 if (!(Test-Path -LiteralPath $php -PathType Leaf)) { throw 'PHP XAMPP not found at C:\xampp\php\php.exe.' }
+Assert-DemoWebPortAvailable
 Start-DemoMariaDbIfNeeded $xampp
 $demo = Join-Path $root '.kandoo-demo'
 $config = Join-Path $demo 'config.php'
