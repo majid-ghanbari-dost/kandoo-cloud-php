@@ -21,6 +21,10 @@ local Hub holds the master copy (D5).
 | `public/` | The web root: front controller + `.htaccess` + local assets (added in P-02). |
 | `src/`, `bin/`, `migrations/`, `config.example.php` | Application code, CLI tools, ordered SQL migrations, example config (added in P-02). Real `config.php` lives **outside** the web root and is never committed. |
 | `tests/` | PHPUnit tests, including the golden-pair contract tests (P-04). |
+| `bin/` (operator kit) | `preflight.php` (read-only host gate, `--strict`, `--backup-dir=…`), `host-diagnostics.php` (key-gated, output is private), `backup.php` (logical dump + `restore-test` into an isolated `TEST_RESTORE_` database, HMAC-signed when `backup_hmac_key` is set), `cron.php` (rate-limit + retention pruning + heartbeat), `selftest.php --sample`, `migrate.php`. |
+| `docs/SHARED-HOST-P30-FA.md` | Host runbook: preflight gate, secret host self-test, backup/restore, cron heartbeat, and what must NOT be claimed before real-host verification. |
+| `docs/SECURITY-REVIEW-P34.md` | Security + local load review (findings fixed, findings listed) — including what is **not** verified (host proxy/logging, distributed attacker, pen test). |
+| `docs/vectors/` | Language-neutral replay vectors; the throttle set is **accepted for replay** by the client lane (Q-P34-02) while the API itself stays a proposal. |
 | `tools/ci/` | CI-side validation scripts. |
 
 ## Deployment layout (shared host, no shell)

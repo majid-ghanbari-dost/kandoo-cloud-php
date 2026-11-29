@@ -2,6 +2,41 @@
 
 This document is maintained under standing order SO-01.
 
+## MVP-1 / ORDER 17 — PHP-B lane, M-014 standing session #2 (2026-11-29)
+
+Branch `arena/4d30ae59-kandoo-cloud-php` from `main` `2f30276`. **The PHP-B backlog is finished on
+both sides**: item 1's cross-lane half closed today, items 2 and 3 were closed in the previous
+session, and this session added two hardening items from the same owned paths.
+
+**Item 1 CLOSED — the vectors are accepted by the C# side.** C-AND-CUST answered Q-P34-02 with
+**Option 1 — replay and accept**, no disagreement, against the real `CustomerApiClient`
+(https://github.com/majid-ghanbari-dost/Kandoo/actions/runs/46179112974, Kandoo PR #42, merge head
+`f04cadc`; answer file `docs/questions/Q-P34-02-ANSWER.md`). The copy they replayed was verified
+here as byte-identical (`sha256 81b156d9…`) before the acceptance block was written into
+`docs/vectors/customer-api-throttle-v1-2-proposed.json`. `CustomerThrottleVectorTest` now pins the
+accepted scenario ids and limits, so any later change fails CI with a re-acceptance message. The
+customer API v1.2 is still a **proposal** — replay acceptance is not a frozen contract.
+
+**New this session (both from my own paths):**
+- `bin/preflight.php --backup-dir=<path>` fails when the backup directory is inside `public/`,
+  inside the app tree, unwritable, or (production) other-readable. Opt-in, tested both ways.
+- OTP retention: `cloud_customer_device_numbers` grew by devices × 3 rows/day forever; `Cleanup`
+  now prunes days older than `customer_auth.device_ttl_seconds` (30 days kept for abuse review),
+  reports `device_number_claims`, and cron passes the TTL. Test pins the exact boundary.
+- ANY AGENT pair review of PR #14 → `docs/questions/Q-P36-01.md` for PHP-A: the injected
+  `@media(max-width:600px)` in `Html.php:37` is appended after `@media print`, so on A5/thermal
+  widths its `.sheet{margin:12px;padding:18px}` beats the print block. Filed, not fixed (PM-32).
+
+**MERGED:** PR #15 → `4392e63` (CI 46233735786 green), PR #17 → `e3396f4` (CI 46234091264 green);
+`main` green at each step. Head of this last docs commit: see the PR.
+
+**Still open and honestly labelled:** `docs/questions/Q-P36-01.md` awaits PHP-A; the happy-path
+vector file's independent Android replay is not recorded; host-side items in
+`docs/SECURITY-REVIEW-P34.md` (proxy/logging/HTTPS on the real host, distributed attacker, admin
+bucket drain, pen test); admin and ingest load paths remain UNMEASURED; PO-OWN-1..4 and real
+device E2E unchanged. No new tag (existing `o17-P-31`/`o17-P-34` must not move; tagging `main` is
+forbidden). No workflow change this session.
+
 ## PHP-A continuation — P-36 and local kit (2026-11-28)
 
 - P-32 admin v2 merged in PR #9 (`77b7e92`); CI
