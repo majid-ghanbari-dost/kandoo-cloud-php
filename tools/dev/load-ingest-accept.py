@@ -84,9 +84,23 @@ with tempfile.TemporaryDirectory(prefix='kandoo-ingest-write-') as directory:
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
+    # The PHP built-in server writes uncaught throwables to stderr. Keep them in this throwaway
+    # directory (never committed, deleted with it) so a 500 can quote the real line instead of
+    # "INTERNAL_ERROR"; every value in this run is synthetic, so the tail is safe to print.
+    log_path = Path(directory) / 'php-server.log'
+    log = open(log_path, 'w', encoding='utf-8', errors='replace')
+
+    def server_tail(limit=600):
+        try:
+            log.flush()
+            lines = [line.strip() for line in log_path.read_text('utf-8', 'replace').splitlines() if line.strip()]
+        except OSError:
+            return ''
+        return ' | '.join(lines[-3:])[:limit]
+
     server = subprocess.Popen([args.php, '-S', f'127.0.0.1:{port}', '-t', str(root / 'public'),
                                str(root / 'public/index.php')],
-                              cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                              cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=log)
     try:
         deadline = time.monotonic() + 20
         while True:
@@ -115,9 +129,9 @@ with tempfile.TemporaryDirectory(prefix='kandoo-ingest-write-') as directory:
                     status = response.status
             except urllib.error.HTTPError as exc:
                 body = exc.read()[:300].decode('utf-8', 'replace')
-                fail(f'batch rejected with HTTP {exc.code}: {body}')
+                fail(f'batch rejected with HTTP {exc.code}: {body} :: server log: {server_tail()}')
             except OSError as exc:
-                fail(f'connection failed: {exc}')
+                fail(f'connection failed: {exc} :: server log: {server_tail()}')
             latencies.append((time.perf_counter() - start) * 1000)
             statuses[str(status)] = statuses.get(str(status), 0) + 1
             if status != 200:
@@ -134,6 +148,7 @@ with tempfile.TemporaryDirectory(prefix='kandoo-ingest-write-') as directory:
         except subprocess.TimeoutExpired:
             server.kill()
             server.wait()
+        log.close()
 
     latencies.sort()
     median = latencies[len(latencies) // 2]
