@@ -3,15 +3,20 @@
 declare(strict_types=1);
 
 /**
- * Why did the ingest write path answer 500? (PHP-B / P-34 diagnostic)
+ * Canary for the ingest write path (PHP-B / P-34).
  *
  * The kernel deliberately swallows throwables into the opaque INTERNAL_ERROR envelope (§7.3/U11) and
  * logs nothing (§6.6), so a failing accepted batch cannot be diagnosed from the wire. This script
- * calls the SAME IngestService the kernel builds, with the same config and headers, and prints the
- * exception class, message and origin instead of the envelope.
+ * builds ONE batch chained onto the store's current watermark and calls the SAME IngestService the
+ * kernel builds, with the same config and headers.
  *
- * It writes nothing except what the rejected request would have written, uses only synthetic values,
- * and must never be wired into a public endpoint — CLI only.
+ * stdout, one JSON object (machine-readable for the load driver):
+ *   {"ok":true,"status":200,"ack":{…}}            the write path accepted it
+ *   {"ok":false,"error":"Class: message at file:line"}   it threw — the reason, instead of an envelope
+ * stderr: the same in one human line.
+ *
+ * CLI only, synthetic values, no writes beyond what the request itself would do. Never expose it as
+ * an HTTP endpoint.
  *
  * Usage: php tools/dev/ingest-write-diag.php <store> <writer_device> <device> <device_secret>
  */
@@ -39,7 +44,10 @@ if ($argc !== 5) {
 try {
     $config = Config::load()->all();
     $gateway = new MariaDbGateway(new Database($config));
-    $batch = IngestBatchFactory::build($store, $writer, $device, 1, 1)[0];
+    $current = $gateway->findStore($store);
+    $startSeq = $current === null ? 0 : (int) $current['accepted_through_seq'];
+    $startPrev = $current === null || $current['head_entry_hash'] === null ? '' : (string) $current['head_entry_hash'];
+    $batch = IngestBatchFactory::build($store, $writer, $device, 1, 1, $startSeq, $startPrev)[0];
     $request = new Request('POST', '/v1/stores/' . $store . '/operation-batches', [
         'content-type' => 'application/json',
         'idempotency-key' => $batch['batch_id'],
@@ -48,12 +56,20 @@ try {
     ], [], $batch['body']);
     $service = new IngestService($config, $gateway, new SystemClock());
     $response = $service->handle($store, $request);
-    fwrite(STDERR, 'diag: service answered ' . $response->status() . ' ' . substr($response->body(), 0, 300) . PHP_EOL);
-} catch (Throwable $e) {
-    fwrite(STDERR, 'diag: ' . $e::class . ': ' . $e->getMessage()
-        . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . PHP_EOL);
-    if ($e->getPrevious() !== null) {
-        fwrite(STDERR, 'diag previous: ' . $e->getPrevious()::class . ': ' . $e->getPrevious()->getMessage() . PHP_EOL);
+    $ack = json_decode($response->body(), true);
+    $payload = ['ok' => $response->status() === 200, 'status' => $response->status(), 'ack' => $ack];
+    if ($response->status() !== 200) {
+        $payload['body'] = substr($response->body(), 0, 300);
     }
+} catch (Throwable $e) {
+    $reason = $e::class . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine();
+    if ($e->getPrevious() !== null) {
+        $reason .= ' <- ' . $e->getPrevious()::class . ': ' . $e->getPrevious()->getMessage();
+    }
+    $payload = ['ok' => false, 'error' => substr($reason, 0, 700)];
+}
+echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), PHP_EOL;
+if ($payload['ok'] !== true) {
+    fwrite(STDERR, 'diag: ' . ($payload['error'] ?? ('HTTP ' . $payload['status'] . ' ' . ($payload['body'] ?? ''))) . PHP_EOL);
     exit(1);
 }

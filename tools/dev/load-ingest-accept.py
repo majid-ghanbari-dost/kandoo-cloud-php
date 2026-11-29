@@ -70,9 +70,28 @@ with tempfile.TemporaryDirectory(prefix='kandoo-ingest-write-') as directory:
     if registered.returncode:
         fail('device registration failed: ' + (registered.stderr or registered.stdout or '').strip())
 
+    # Canary first: one batch through the same service, chained onto the real watermark. It proves
+    # the write path works (and hands us the watermark) BEFORE any load number exists — and if it
+    # throws, its message replaces the opaque INTERNAL_ERROR envelope the wire cannot explain.
+    canary = subprocess.run([args.php, str(root / 'tools/dev/ingest-write-diag.php'),
+                             store, store, device_id, device_secret],
+                            cwd=root, env=env, capture_output=True, text=True)
+    canary_line = canary.stdout.strip().splitlines()[-1] if canary.stdout.strip() else '{}'
+    try:
+        canary_result = json.loads(canary_line)
+    except json.JSONDecodeError:
+        fail('canary produced no JSON: ' + (canary.stderr or canary.stdout).strip()[:500])
+    if canary_result.get('ok') is not True:
+        fail('canary rejected the write path: ' + str(canary_result.get('error') or canary_result)[:700])
+    ack = canary_result.get('ack') or {}
+    start_seq = ack.get('accepted_through_seq')
+    start_prev = ack.get('head_entry_hash')
+    if not isinstance(start_seq, int) or not isinstance(start_prev, str):
+        fail('canary ack missing watermark: ' + json.dumps(ack)[:300])
+
     # The seed makes the store itself the active writer device (synthetic, single writer).
     made = subprocess.run([args.php, str(root / 'tools/dev/ingest-batch-maker.php'), store, store, device_id,
-                           str(args.entries_per_batch), str(args.batches)],
+                           str(args.entries_per_batch), str(args.batches), str(start_seq), start_prev],
                           cwd=root, capture_output=True, text=True)
     if made.returncode:
         fail('batch maker failed: ' + (made.stderr or made.stdout or '').strip())
@@ -161,14 +180,15 @@ with tempfile.TemporaryDirectory(prefix='kandoo-ingest-write-') as directory:
     latencies.sort()
     median = latencies[len(latencies) // 2]
     p95 = latencies[math.ceil(.95 * len(latencies)) - 1]
-    expected_seq = args.batches * args.entries_per_batch
+    expected_seq = start_seq + args.batches * args.entries_per_batch
     if accepted_through != expected_seq:
         fail(f'watermark ended at {accepted_through}, expected {expected_seq} — entries were not all written')
     print(f'phase=ingest-accepted serial requests={len(latencies)} failures=0 median={median:.2f}ms '
           f'p95={p95:.2f}ms entries={expected_seq} statuses={json.dumps(statuses, sort_keys=True)}', flush=True)
     report = (f'P-34 synthetic ingest WRITE path (accepted batches: hash recompute, projection, '
               f'transaction, commit; MariaDB, loopback, single PHP worker, chain serial by contract): '
-              f'{args.batches} batches x {args.entries_per_batch} entries = {expected_seq} entries, '
+              f'{args.batches} batches x {args.entries_per_batch} entries after a canary batch (canary '
+              f'not counted in the latency sample) = watermark {expected_seq}, '
               f'failures=0, median={median:.2f}ms and p95={p95:.2f}ms per accepted batch, watermark '
               f'ended at {accepted_through}; local latency only, not throughput and not plan-E1 capacity')
     print(report, flush=True)
