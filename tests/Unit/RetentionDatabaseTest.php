@@ -58,4 +58,46 @@ final class RetentionDatabaseTest extends DbTestCase
         $gateway->reset();
         foreach (['cloud_customer_sessions','cloud_otp_challenges','cloud_otp_idempotency_locks','cloud_customer_phones','cloud_sms_announcements','cloud_sms_delivery_requests'] as $table) { $pdo->exec('DELETE FROM '.$table); }
     }
+
+    /**
+     * PHP-B (OTP retention): the per-device daily number claims are only ever read for the current
+     * UTC day, so past days are pure bookkeeping — kept for device_ttl_seconds, then pruned.
+     * Without this the table grows by devices × device_numbers_per_day every day, forever.
+     */
+    public function testDailyDeviceNumberClaimsArePrunedButTheCurrentDayIsKept(): void
+    {
+        $db = $this->db(); $pdo = $db->pdo();
+        $device = hash('sha256', 'TEST-device-retention-'.bin2hex(random_bytes(8)));
+        $phone = hash('sha256', 'TEST-phone-retention');
+        $now = 2000000000;
+        $dayStart = intdiv($now, 86400) * 86400;
+        $ttl = 2592000; // 30 days: Cleanup's default device TTL
+        $cleanup = new \Kandoo\Cloud\Retention\Cleanup($db,
+            ['otp_challenge_seconds' => 86400, 'expired_session_seconds' => 2592000,
+                'idempotency_seconds' => 2592000, 'undeliverable_sms_seconds' => 7776000]);
+        try {
+            $pdo->prepare('DELETE FROM cloud_customer_device_numbers WHERE device_hash = ?')->execute([$device]);
+            $pdo->prepare('DELETE FROM cloud_customer_devices WHERE device_hash = ?')->execute([$device]);
+            $pdo->prepare('INSERT INTO cloud_customer_devices (device_hash) VALUES (?)')->execute([$device]);
+            $insert = $pdo->prepare('INSERT INTO cloud_customer_device_numbers (device_hash,day_start,phone_hash) VALUES (?,?,?)');
+            $insert->execute([$device, $dayStart, $phone]);            // today: must stay
+            $insert->execute([$device, $dayStart - 86400, $phone]);    // yesterday: inside the TTL
+            $insert->execute([$device, $dayStart - $ttl, $phone]);     // exactly at the TTL edge: stays
+            $insert->execute([$device, $dayStart - $ttl - 86400, $phone]); // older than the TTL: goes
+
+            $counts = $cleanup->run($now);
+            $this->assertSame(1, $counts['device_number_claims']);
+            $remaining = $pdo->prepare('SELECT day_start FROM cloud_customer_device_numbers WHERE device_hash = ? ORDER BY day_start DESC');
+            $remaining->execute([$device]);
+            $this->assertSame([$dayStart, $dayStart - 86400, $dayStart - $ttl],
+                array_map('intval', $remaining->fetchAll(\PDO::FETCH_COLUMN)));
+            // Pruning is idempotent, and it never touches the current day the limiter reads.
+            $this->assertSame(0, $cleanup->run($now)['device_number_claims']);
+            $remaining->execute([$device]);
+            $this->assertCount(3, $remaining->fetchAll(\PDO::FETCH_COLUMN));
+        } finally {
+            $pdo->prepare('DELETE FROM cloud_customer_device_numbers WHERE device_hash = ?')->execute([$device]);
+            $pdo->prepare('DELETE FROM cloud_customer_devices WHERE device_hash = ?')->execute([$device]);
+        }
+    }
 }

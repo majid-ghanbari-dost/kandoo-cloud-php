@@ -16,10 +16,16 @@ https بودن `base_url`؛ طول `otp_pepper`؛ بودن `backup_hmac_key`؛ �
 اتصال DB و utf8mb4؛ نبودِ migration معلق؛ وجود جدول‌های زمان اجرا (نشست مشتری، OTP، سطل‌های نرخ، heartbeat)؛ و تازگی heartbeat کرون (۲۶ ساعت).
 
 ```text
-php bin/preflight.php            # خط‌های PASS/WARN/FAIL؛ خروج 1 اگر FAIL
-php bin/preflight.php --strict   # برای گیت انتشار: WARN هم شکست حساب می‌شود
-php bin/preflight.php --json     # برای ثبت در لاگ اپراتور
+php bin/preflight.php                          # خط‌های PASS/WARN/FAIL؛ خروج 1 اگر FAIL
+php bin/preflight.php --strict                 # برای گیت انتشار: WARN هم شکست حساب می‌شود
+php bin/preflight.php --json                   # برای ثبت در لاگ اپراتور
+php bin/preflight.php --backup-dir=/srv/backups  # اعتبارسنجی دایرکتوری پشتیبانِ واقعی
 ```
+
+با `--backup-dir=` گران‌ترین اشتباه راهنما هم بررسی می‌شود: اگر دایرکتوری پشتیبان داخل `public/` باشد
+(هر آرشیو قابل دانلود)، یا داخل درخت برنامه (با هر deploy/rsync کپی می‌شود)، یا قابل نوشتن نباشد، **FAIL**
+می‌دهد؛ و در production اگر برای دیگران قابل خواندن باشد باز هم **FAIL**. بدون این گزینه این بررسی انجام
+نمی‌شود، چون preflight مسیر پشتیبان را از تنظیمات نمی‌داند.
 
 سبز بودن preflight **مجوز انتشار نیست**: HTTPS، تنظیم proxy، لاگ دسترسی وب‌سرور، انتقال پشتیبان و pen test همچنان با اپراتور است.
 در CI همین ابزار روی پیکربندی ساختگی اجرا و آزمون می‌شود (`tests/Unit/PreflightTest.php`)؛ اجرای آن روی هاست واقعی **NOT-VERIFIED** است.
@@ -38,4 +44,4 @@ Migration `0010_cron_heartbeat.sql` فقط زمان آخرین تکمیل موف
 
 `php bin/backup.php create <private-separate-directory>` با تنظیم DB منبع فایل JSONL خصوصی و SHA-256 می‌سازد؛ دایرکتوری خارج از web root و جدا از محل DB باشد، محرمانه بماند و انتقال/retention با اپراتور است. برای آزمایش، تنظیم DB را به یک پایگاه **خالی و مجزا** با نام `TEST_RESTORE_` و ۱۲ رقم hex کوچک تغییر دهید و `php bin/backup.php restore-test <trusted-file> <sha256>` اجرا کنید. به DB واقعی یا موجود اشاره نکنید؛ در خطا مقصد آزمایشی ممکن است نیمه‌پر باشد. digest فقط سلامت تصادفی را می‌سنجد نه اصالت. **اصالت (PHP-B / P-34):** اگر در `config.php` مقدار `backup_hmac_key` (۳۲ تا ۲۵۶ بایت، فقط در فایل خصوصی) تنظیم شود، `create` در خروجی JSON کلید `hmac_sha256` را هم می‌دهد و `restore-test` بدون آن امضا، یا با امضای غلط، **پیش از هر DDL** رد می‌کند: `php bin/backup.php restore-test <file> <sha256> <hmac-sha256>`. بدون تنظیم کلید رفتار قبلی (فقط sha256) می‌ماند؛ در حالت عملیاتی کلید را تنظیم کنید. فایل و امضا باید از منبع مورد اعتماد باشند، زیرا DDL اجرا و بررسی foreign key موقتاً غیرفعال می‌شود.
 
-فقط جدول‌های InnoDB و بدون view، trigger، event، routine یا generated column پشتیبانی می‌شوند؛ snapshot تراکنشی است اما DDL هم‌زمان محافظت نمی‌شود. این ابزار بازیابی production نیست. تست CI با دادهٔ ساختگی، migration کامل، CLI و مسیر جدا و مقصد مجزا انجام شد؛ نه Windows/XAMPP واقعی، نه مکان فیزیکی جدا و نه دادهٔ واقعی.
+فقط جدول‌های InnoDB و بدون view، trigger، event، routine یا generated column پشتیبانی می‌شوند؛ snapshot تراکنشی است اما DDL هم‌زمان محافظت نمی‌شود. این ابزار بازیابی production نیست. قبل از اولین آرشیو، مسیر پشتیبان را با `php bin/preflight.php --backup-dir=<همان مسیر>` بسنجید تا «داخل web root» یا «داخل درخت برنامه» بودن پیش از تولید فایل مشخص شود. تست CI با دادهٔ ساختگی، migration کامل، CLI و مسیر جدا و مقصد مجزا انجام شد؛ نه Windows/XAMPP واقعی، نه مکان فیزیکی جدا و نه دادهٔ واقعی.
