@@ -34,7 +34,7 @@ final class Html
     {
         $page = self::renderInvoicePage($row);
         $page = str_replace('--radius: 14px;', '--radius: 16px;', $page);
-        return str_replace('</style>', '@media(max-width:600px){.sheet{margin:12px;padding:18px}.facts{grid-template-columns:auto 1fr}}' . '</style>', $page);
+        return str_replace('</style>', '@media screen and (max-width:600px){.sheet{margin:12px;padding:18px}.facts{grid-template-columns:auto 1fr}}' . '</style>', $page);
     }
 
     /** @param array<string, mixed> $row projection row */
