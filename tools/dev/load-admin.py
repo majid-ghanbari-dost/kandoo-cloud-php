@@ -10,6 +10,11 @@ What it does NOT do: it never measures a wrong password (that path is a unit tes
 never raises `admin_rate_limit_per_minute` above the configurable maximum (1000), and never touches a
 real admin account — the password and its hash exist only in a temporary config on this machine.
 
+With `--workers N` the same measurement runs on N PHP built-in-server worker processes, which is the
+part the review could not answer: with ONE worker a concurrent p95 measures the queue, not the page.
+N built-in workers are still not php-fpm — this closes "no multi-worker number at all", not "the host
+is sized".
+
 Local latency only: not plan-E1 capacity, not a security audit.
 """
 
@@ -34,6 +39,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--php', default='php')
 parser.add_argument('--concurrency', type=int, default=5, choices=range(1, 21))
 parser.add_argument('--requests', type=int, default=50)
+parser.add_argument('--workers', type=int, default=1, choices=range(1, 9),
+                    help='PHP built-in server worker processes (PHP_CLI_SERVER_WORKERS)')
 parser.add_argument('--github-notice', action='store_true')
 args = parser.parse_args()
 if args.requests < args.concurrency or args.requests > 400 or args.requests % args.concurrency:
@@ -65,7 +72,11 @@ with tempfile.TemporaryDirectory(prefix='kandoo-admin-load-') as directory:
     if enabled.returncode:
         fail('could not enable the admin panel: ' + (enabled.stderr or enabled.stdout or '').strip())
 
-    env.pop('PHP_CLI_SERVER_WORKERS', None)
+    if args.workers > 1:
+        # Forked workers exist on Linux/macOS only; the built-in server ignores this on Windows.
+        env['PHP_CLI_SERVER_WORKERS'] = str(args.workers)
+    else:
+        env.pop('PHP_CLI_SERVER_WORKERS', None)
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
@@ -139,10 +150,13 @@ with tempfile.TemporaryDirectory(prefix='kandoo-admin-load-') as directory:
     _, serial_errors, _, serial_median = summarise('admin-serial', serial)
     histogram, errors, p95, _ = summarise(f'admin-concurrent-{args.concurrency}', concurrent_results)
     errors += serial_errors
+    workers = f'{args.workers} PHP worker process(es)' if args.workers > 1 else 'SINGLE PHP worker'
+    queue_note = ('includes queueing behind the workers' if args.workers == 1
+                  else 'with the queue spread over the workers')
     report = (f'P-34 synthetic admin page (Basic auth + password_verify per request, per-peer budget '
-              f'1000/min, MariaDB, loopback, SINGLE PHP worker): serial median={serial_median:.2f}ms per '
+              f'1000/min, MariaDB, loopback, {workers}): serial median={serial_median:.2f}ms per '
               f'request (the bcrypt cost), concurrency-{args.concurrency} p95={p95:.2f}ms over '
-              f'{args.requests} requests (includes queueing behind one worker), errors={errors}, '
+              f'{args.requests} requests ({queue_note}), errors={errors}, '
               f'responses={json.dumps(histogram, sort_keys=True)}; the cost is bcrypt by design; '
               f'local latency only, not a security audit')
     print(report, flush=True)

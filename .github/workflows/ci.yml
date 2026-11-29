@@ -208,6 +208,10 @@ jobs:
         if: matrix.php == '8.1'
         run: python3 tools/dev/load-admin.py --concurrency 5 --requests 50 --github-notice
 
+      - name: Admin page synthetic load, 4 PHP workers (PHP-B P-34, local only)
+        if: matrix.php == '8.1'
+        run: python3 tools/dev/load-admin.py --workers 4 --concurrency 5 --requests 50 --github-notice
+
       - name: Ingest accepted-batch write path (PHP-B P-34, local only, synthetic chain)
         if: matrix.php == '8.1'
         run: python3 tools/dev/load-ingest-accept.py --batches 20 --entries-per-batch 1 --github-notice
