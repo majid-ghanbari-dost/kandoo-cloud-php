@@ -12,6 +12,9 @@ declare(strict_types=1);
  *
  *   php tools/dev/load-customer-seed.php /tmp/load-config.php [read-limit-per-minute] [otp]
  *
+ * An `admin` mode prepares the admin-page benchmark (PASSWORD_HASH of a synthetic password plus the
+ * highest configurable per-peer budget), used by tools/dev/load-admin.py.
+ *
  * An `ingest` mode prepares the device-authenticated ingest benchmark instead (the ingest budget is
  * raised, otherwise a single store would be 429'd after 120 requests and the number would measure
  * nothing). See tools/dev/load-ingest-auth.py.
@@ -50,6 +53,14 @@ try {
     if ($readLimit < 0 || $readLimit > 100000000) { throw new RuntimeException('Invalid read limit'); }
     $otpMode = ($argv[3] ?? '') === 'otp';
     $ingestMode = ($argv[3] ?? '') === 'ingest';
+    $adminMode = ($argv[3] ?? '') === 'admin';
+    $adminPassword = null;
+    if ($adminMode) {
+        // Synthetic only; the password never leaves this temp config and the harness process.
+        $adminPassword = 'TEST-only-admin-load-password-'.bin2hex(random_bytes(6));
+        $config['admin_password_hash'] = password_hash($adminPassword, PASSWORD_DEFAULT);
+        $config['admin_rate_limit_per_minute'] = 1000; // the configured maximum
+    }
     if ($ingestMode) {
         // One store, so the per-store ingest budget must not become the thing being measured.
         $config['ingest_rate_limit_per_minute'] = 1000000;
@@ -104,7 +115,8 @@ try {
     if (file_put_contents($argv[1], $code, LOCK_EX) === false) { throw new RuntimeException('Cannot write temporary config'); }
     @chmod($argv[1], 0600);
     echo json_encode(['config' => $argv[1], 'token' => $token, 'store' => $store, 'invoice' => $invoice,
-        'phone' => $phone, 'otp' => $otpMode, 'ingest' => $ingestMode],
+        'phone' => $phone, 'otp' => $otpMode, 'ingest' => $ingestMode, 'admin' => $adminMode,
+        'admin_password' => $adminPassword],
         JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
     exit(0);
 } catch (Throwable $e) {
