@@ -216,6 +216,10 @@ jobs:
         if: matrix.php == '8.1'
         run: python3 tools/dev/load-ingest-accept.py --batches 20 --entries-per-batch 1 --github-notice
 
+      - name: Ingest throughput, 4 independent chains (PHP-B P-34, local only)
+        if: matrix.php == '8.1'
+        run: python3 tools/dev/load-ingest-parallel.py --chains 4 --batches 15 --workers 4 --github-notice
+
       - name: Local kit PowerShell launch-decision smoke (synthetic; no server started)
         if: matrix.php == '8.1'
         shell: pwsh
