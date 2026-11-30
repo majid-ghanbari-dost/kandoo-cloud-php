@@ -33,6 +33,15 @@ try {
     $config = Config::load();
     $db = new Database($config->all());
     $gateway = new MariaDbGateway($db);
+    // Overlapping runs are normal on a shared host: cron fires every minute and a slow run can still
+    // be deleting when the next one starts. Two pruners racing is harmless but pointless, and both
+    // would stamp the heartbeat. The advisory lock is per-connection, so MySQL drops it if we die.
+    $pdo = $db->pdo();
+    $lock = $pdo->query("SELECT GET_LOCK('kandoo_cloud_cron', 0)")->fetchColumn();
+    if ((int) $lock !== 1) {
+        fwrite(STDOUT, gmdate('c') . ' CRON SKIPPED: another run holds the lock' . PHP_EOL);
+        exit(0); // not a failure: the work is being done by the other run
+    }
     $now = time();
     $currentWindow = intdiv($now, 60) * 60;
     $gateway->pruneRateBuckets($currentWindow - 60); // keep current + previous window
@@ -41,6 +50,7 @@ try {
         (int) ($config->get('customer_auth')['device_ttl_seconds'] ?? 2592000)))->run($now);
     (new CronHeartbeat($db))->recordSuccess(time()); // only after all maintenance succeeds
     fwrite(STDOUT, gmdate('c', $now) . ' retention '.json_encode($counts, JSON_THROW_ON_ERROR) . PHP_EOL);
+    $pdo->query("SELECT RELEASE_LOCK('kandoo_cloud_cron')");
     exit(0);
 } catch (ConfigException $e) {
     fwrite(STDERR, 'CONFIG ERROR: ' . $e->getMessage() . PHP_EOL);
