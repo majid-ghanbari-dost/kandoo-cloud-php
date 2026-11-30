@@ -2,6 +2,34 @@
 
 This document is maintained under standing order SO-01.
 
+
+## PHP-A — M-016 continuation (manager date 2026-11-29)
+
+- PR #10 was closed as superseded: PR #14 merged its P-36 change and PR #18 fixed its
+  narrow print regression. M-016 requires explicit owner approval before merging UI/design PRs.
+- PR #38 merged `40ffc56`: corrected the local-kit health-check instructions and marked the
+  Q-P36-01 and Q-REVIEW-PR27 findings resolved while retaining their original descriptions;
+  PHP CI 46362808555 and Windows smoke 46362808587 green; post-merge runs 46363012328 /
+  46363012314 green.
+- PR #40 merged `9c088f4`: tests preserve synthetic recorded amounts, independent balances,
+  zero versus missing and customer-name escaping; PR CI 46363286306 / 46363286327 green.
+  Its main CI 46363766643 was cancelled by a newer main run, which succeeded (46363975593 /
+  46363975522). No UI change was made.
+- PR #41 merged `559590b`: synthetic demo tests check direct-peer-only admin, forwarded-header
+  spoofing, and LAN health behavior; PR CI 46364295978 / 46364295991 and main CI 46364712997 /
+  Windows 46364712814 green. No real network or penetration test is claimed.
+- PR #43 merged `014b4de`: validates the existing contrast test against passing and failing
+  synthetic colors; PR CI 46365355090 / 46365355098 green. Post-merge runs 46366069891 /
+  46366069938 were still pending when the GitHub API returned `HTTP 403: API rate limit exceeded`;
+  check the actual final result before claiming main is green or merging further work.
+- C# `assets/brand/` now contains the owner logo assets; shared customer-page alignment awaits
+  the M-016 owner-approved board process. No new logo, UI or receipt presentation was changed.
+  Hub SMS-to-phone E2E remains unverified; prior Hub SMS message did not include `/i/<token>`.
+- The dispatch's PHP-main `docs/BACKLOG.md`, `TASKS/PHP-A.md` and rule files were absent; the
+  C# main copies were read. Governance changes to the C# repo remain for its owner because this
+  session is restricted to its current PHP branch.
+
+
 ## MVP-1 / ORDER 17 — PHP-B lane, M-014 standing session #4 (2026-11-29)
 
 Branch `arena/ba47267e-kandoo-cloud-php` from `main` `1df626a`. PHP-B's three backlog items were
