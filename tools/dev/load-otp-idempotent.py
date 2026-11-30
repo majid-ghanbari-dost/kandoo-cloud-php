@@ -91,14 +91,23 @@ def main():
                                    str(root / 'public/index.php')],
                                   cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=log)
 
-        def server_tail(limit_bytes=600):
+        def server_tail(limit_bytes=900):
             try:
                 if not log.closed:
                     log.flush()
                 lines = [line.strip() for line in log_path.read_text('utf-8', 'replace').splitlines() if line.strip()]
             except (OSError, ValueError):
                 return ''
-            return ' | '.join(lines[-3:])[:limit_bytes]
+            # The built-in server logs "Accepted/Closing" chatter; the reason a request failed is on a
+            # PHP error line, so those win over the last few lines.
+            errors = []
+            for line in lines:
+                if any(marker in line for marker in ('PHP Fatal', 'Uncaught', 'PDOException', 'Deadlock',
+                                                     'Integrity constraint', 'SQLSTATE')):
+                    if line not in errors:
+                        errors.append(line)
+            picked = errors[-3:] if errors else lines[-3:]
+            return ' | '.join(picked)[:limit_bytes]
 
         try:
             deadline = time.monotonic() + 20
