@@ -42,6 +42,14 @@ final class DemoSmsDatabaseTest extends DbTestCase
             $kernel=new Kernel($config,$gateway,$clock,$auth);
             $basic='Basic '.base64_encode('admin:TEST-admin-only');
             $this->assertSame(403,$kernel->handle(new Request('GET','/admin',['authorization'=>$basic],[],'',null,'192.168.1.6'))->status());
+            // Synthetic LAN peers and forwarded headers: only the direct owner peer may reach admin.
+            $spoofed=['authorization'=>$basic, 'x-forwarded-for'=>'192.168.1.5', 'x-real-ip'=>'192.168.1.5'];
+            $this->assertSame(403,$kernel->handle(new Request('GET','/admin',$spoofed,[],'',null,'192.168.1.6'))->status());
+            $this->assertSame(403,$kernel->handle(new Request('GET','/admin/',$spoofed,[],'',null,'192.168.1.6'))->status());
+            $this->assertSame(403,$kernel->handle(new Request('GET','/health',[],[],'',null,'203.0.113.1'))->status());
+            $health=$kernel->handle(new Request('GET','/health',[],[],'',null,'192.168.1.6'));
+            $this->assertSame(200,$health->status());
+            $this->assertSame('{"status":"ok"}',$health->body());
             $this->assertSame(401,$kernel->handle(new Request('GET','/admin',[],[],'',null,'192.168.1.5'))->status());
             $admin=$kernel->handle(new Request('GET','/admin',['authorization'=>$basic],[],'',null,'192.168.1.5'));
             $this->assertSame(200,$admin->status()); $this->assertStringContainsString($messages[1]['body'],$admin->body());
