@@ -22,6 +22,17 @@ OTP guesses).
 | OTP lockout is serialised | 40 concurrent wrong codes → exactly 3 attempts recorded, challenge not consumed, 0 × 5xx |
 | throughput (from #37) | 4 chains × 15 batches → 425 accepted batches/s, watermark exact on all four |
 
+**A real bug, found by a test that had no right to pass:** the concurrency harness for OTP idempotency
+started as a formality — the code already takes the idempotency row `FOR UPDATE`. It returned eight 500s
+out of twenty. `public/index.php` hides exception detail by design, so the harness serves through a
+mirror router that does not catch, and PHP logged the reason:
+`SQLSTATE[40001] … 1213 Deadlock … src/Customer/CustomerAuth.php:32` — `INSERT IGNORE` of the device /
+idempotency / phone rows *inside* the transaction, upgraded to exclusive by `SELECT … FOR UPDATE`. Those
+three rows are now created in autocommit before the transaction and only locked inside it (`resetBudget`
+had the same recipe and got the same fix). After the fix: one 201, nineteen 200 `DUPLICATE`, one
+challenge row, zero 5xx. The remaining `409 INCOMPLETE` — a retry landing between "challenge committed"
+and "delivery recorded" — is deliberate and documented.
+
 **Two workflow-file lessons, both cost a run:** an unquoted colon in a step `name:` makes GitHub reject
 the whole file (run fails with **zero jobs** — check `total_count`, not the conclusion), and inserting
 a step by anchoring on its predecessor's `name:` line spliced it between `name:` and `if:`/`run:`,
