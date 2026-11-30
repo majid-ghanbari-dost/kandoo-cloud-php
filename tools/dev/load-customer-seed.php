@@ -63,6 +63,12 @@ try {
         $ingestMode = true; // reuse the cleanup + config path
     }
     $adminMode = ($argv[3] ?? '') === 'admin';
+    // Burst mode: a small public budget makes "exactly N allowed, the rest 429" checkable by hand.
+    $limitMode = ($argv[3] ?? '') === 'limit';
+    $publicLimit = 10;
+    if ($limitMode) {
+        $config['public_rate_limit_per_minute'] = $publicLimit;
+    }
     $adminPassword = null;
     if ($adminMode) {
         // Synthetic only; the password never leaves this temp config and the harness process.
@@ -131,6 +137,11 @@ try {
         $pdo->prepare('DELETE FROM cloud_entries WHERE store_id = ?')->execute([$store]);
     }
     $pdo->exec('DELETE FROM customer_read_rate_buckets');
+    if ($limitMode) {
+        // A bucket left over from an earlier step in the same minute would deny requests this run
+        // expects to be allowed.
+        $pdo->exec('DELETE FROM public_rate_buckets');
+    }
     $insert = $pdo->prepare('INSERT INTO cloud_customer_sessions (token_hash,phone,expires_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE phone=VALUES(phone), expires_at=VALUES(expires_at)');
     $insert->execute([OtpSecrets::sessionHash($token), $phone, time() + 1800]);
 
@@ -152,7 +163,11 @@ try {
     @chmod($argv[1], 0600);
     echo json_encode(['config' => $argv[1], 'token' => $token, 'store' => $store, 'invoice' => $invoice,
         'phone' => $phone, 'otp' => $otpMode, 'ingest' => $ingestMode, 'admin' => $adminMode,
-        'parallel_stores' => $extraStores, 'admin_password' => $adminPassword],
+        'parallel_stores' => $extraStores, 'admin_password' => $adminPassword,
+        // The customer session bearer and the invoice's public token are different secrets; harnesses
+        // that fetch /i/{token} need the second one.
+        'public_token' => 'TESTLOADCUSTOMERTOKEN1234567',
+        'public_limit' => $limitMode ? $publicLimit : null],
         JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
     exit(0);
 } catch (Throwable $e) {
