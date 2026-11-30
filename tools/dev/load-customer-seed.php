@@ -164,6 +164,9 @@ try {
     echo json_encode(['config' => $argv[1], 'token' => $token, 'store' => $store, 'invoice' => $invoice,
         'phone' => $phone, 'otp' => $otpMode, 'ingest' => $ingestMode, 'admin' => $adminMode,
         'parallel_stores' => $extraStores, 'admin_password' => $adminPassword,
+        // The customer session bearer and the invoice's public token are different secrets; harnesses
+        // that fetch /i/{token} need the second one.
+        'public_token' => 'TESTLOADCUSTOMERTOKEN1234567',
         'public_limit' => $limitMode ? $publicLimit : null],
         JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
     exit(0);
