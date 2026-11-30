@@ -12,8 +12,12 @@ while the first is still in flight. That is exactly the window this harness open
 burst of twenty requests carrying the SAME `Idempotency-Key` and device, then it reads the database
 back and requires ONE challenge row and ONE announcement issue for the synthetic phone.
 
-Expected answers: exactly one 201 (`OTP_SENT`) and nineteen 200 (`DUPLICATE`, same challenge id). A 409
-or a 5xx is a failure — 409 means the caller was told "incomplete" for a send that did happen.
+Expected answers: exactly one 201 (`OTP_SENT`), and the rest split between 200 (`DUPLICATE`, naming the
+same challenge) and 409 `INCOMPLETE`. The 409 is not a defect and not a 500: a retry that arrives while
+the first request is still between "challenge committed" and "delivery state recorded" is honestly told
+that the outcome is not settled yet, rather than being handed a challenge id whose SMS may still fail.
+What is *not* acceptable — and what this harness fails on — is a 5xx, a second challenge row, or a
+`CONFLICT` (which would mean the key was reused with a different phone or device).
 """
 
 import argparse
@@ -181,9 +185,16 @@ def main():
 
         if statuses.get(201, 0) != 1:
             fail(f'expected exactly one 201 (OTP_SENT), saw {statuses.get(201, 0)}: {dict(statuses)}')
-        if statuses.get(200, 0) != args.requests - 1:
-            fail(f'expected {args.requests - 1} answered 200 (DUPLICATE), saw {statuses.get(200, 0)}: '
-                 f'{dict(statuses)}')
+        incomplete = sum(1 for status, body in results
+                         if status == 409 and isinstance(body, dict) and body.get('status') == 'INCOMPLETE')
+        conflict = sum(1 for status, body in results
+                       if status == 409 and isinstance(body, dict) and body.get('status') != 'INCOMPLETE')
+        if conflict:
+            fail(f'{conflict} answers were 409 CONFLICT — the same key was treated as a different '
+                 f'phone/device, which the burst never does')
+        if statuses.get(200, 0) + incomplete != args.requests - 1:
+            fail(f'expected the {args.requests - 1} non-winners to answer 200 (DUPLICATE) or 409 '
+                 f'(INCOMPLETE), saw {statuses.get(200, 0)} + {incomplete}: {dict(statuses)}')
         if len(challenge_ids - {None}) > 1:
             fail(f'the duplicate answers named {len(challenge_ids - {None})} different challenges')
         if challenges != 1:
@@ -192,8 +203,8 @@ def main():
 
     report = (f'P-34 synthetic OTP idempotency ({args.workers} PHP worker process(es), MariaDB, loopback): '
               f'{args.requests} simultaneous requests with ONE Idempotency-Key → exactly one 201, '
-              f'{args.requests - 1} × 200 DUPLICATE naming the same challenge, ONE challenge row, no 5xx; '
-              f'one SMS would be sent, not {args.requests}. Local only')
+              f'{statuses.get(200, 0)} × 200 DUPLICATE + {incomplete} × 409 INCOMPLETE, ONE challenge row, '
+              f'no 5xx; one SMS would be sent, not {args.requests}. Local only')
     print(report, flush=True)
     if args.github_notice:
         print('::notice title=P-34 OTP idempotency::' + report, flush=True)
