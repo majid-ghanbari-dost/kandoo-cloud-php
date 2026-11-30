@@ -96,6 +96,16 @@ try {
         'otp_pepper' => 'TEST-only-synthetic-load-pepper-0123456789',
         'telegram_url' => null,
     ];
+    // limit-read: a small per-SESSION read budget and a huge per-peer one, with the direct peer trusted
+    // as a reverse proxy — so a harness can rotate peers and still be limited, which is the point:
+    // a stolen session must not multiply its budget by changing address.
+    $sessionLimitMode = ($argv[3] ?? '') === 'limit-read';
+    $sessionLimit = 10;
+    if ($sessionLimitMode) {
+        $config['customer_auth']['read_ip_limit_per_minute'] = $readLimit > 0 ? $readLimit : 1000;
+        $config['customer_auth']['read_session_limit_per_minute'] = $sessionLimit;
+        $config['trusted_proxies'] = ['127.0.0.1'];
+    }
     $store = '11111111-1111-4111-8111-111111111111';
     $extraStores = [];
     if ($parallelMode) {
@@ -173,7 +183,8 @@ try {
         // The customer session bearer and the invoice's public token are different secrets; harnesses
         // that fetch /i/{token} need the second one.
         'public_token' => 'TESTLOADCUSTOMERTOKEN1234567',
-        'public_limit' => $limitMode ? $publicLimit : null],
+        'public_limit' => $limitMode ? $publicLimit : null,
+        'session_limit' => $sessionLimitMode ? $sessionLimit : null],
         JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
     exit(0);
 } catch (Throwable $e) {

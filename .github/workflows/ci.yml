@@ -221,6 +221,10 @@ jobs:
         run: python3 tools/dev/load-public-limit.py --workers 4 --github-notice
 
       - name: Proxy spoof cannot mint buckets (PHP-B P-34, local only)
+
+      - name: Rotating the address cannot multiply a stolen session (PHP-B P-34, local only)
+        if: matrix.php == '8.1'
+        run: python3 tools/dev/load-session-rotate.py --workers 4 --github-notice
         if: matrix.php == '8.1'
         run: python3 tools/dev/load-proxy-spoof.py --workers 4 --github-notice
 
