@@ -216,7 +216,7 @@ jobs:
         if: matrix.php == '8.1'
         run: python3 tools/dev/load-ingest-accept.py --batches 20 --entries-per-batch 1 --github-notice
 
-      - name: Public burst limit: exactly N allowed under contention (PHP-B P-34, local only)
+      - name: Public burst limit — exactly N allowed under contention (PHP-B P-34, local only)
         if: matrix.php == '8.1'
         run: python3 tools/dev/load-public-limit.py --workers 4 --github-notice
 
