@@ -1,5 +1,7 @@
 # Q-REVIEW-PR27 — local-kit Windows smoke: one flakiness risk, one cost note
 
+**Resolution:** PR #33 switched the native listener test to an OS-selected ephemeral port and retained production port 8080; [Windows CI 46285843642](https://github.com/majid-ghanbari-dost/kandoo-cloud-php/actions/runs/46285843642) passed. Workflow filtering was not applied because required-check configuration is not visible to this integration; the original review follows.
+
 PHP-B pair review of the newest merged PR of another lane in this repo (PR #27, "P-20b: exercise
 local kit on Windows PowerShell 5.1", merge `30656ab`'s parent line, run 46260926753). Read-only;
 the files belong to the local-kit lane (PM-32), so this is filed, not edited.
