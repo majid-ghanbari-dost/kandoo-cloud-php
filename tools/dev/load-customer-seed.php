@@ -64,10 +64,16 @@ try {
     }
     $adminMode = ($argv[3] ?? '') === 'admin';
     // Burst mode: a small public budget makes "exactly N allowed, the rest 429" checkable by hand.
-    $limitMode = ($argv[3] ?? '') === 'limit';
+    // limit-proxy: same budget, but the direct peer is a trusted reverse proxy, so the limiter keys on
+    // the right-most X-Forwarded-For entry instead of on the proxy itself.
+    $proxyMode = ($argv[3] ?? '') === 'limit-proxy';
+    $limitMode = ($argv[3] ?? '') === 'limit' || $proxyMode;
     $publicLimit = 10;
     if ($limitMode) {
         $config['public_rate_limit_per_minute'] = $publicLimit;
+    }
+    if ($proxyMode) {
+        $config['trusted_proxies'] = ['127.0.0.1'];
     }
     $adminPassword = null;
     if ($adminMode) {
