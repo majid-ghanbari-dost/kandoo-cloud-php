@@ -87,8 +87,25 @@ def main():
             port = probe.getsockname()[1]
         log_path = Path(directory) / 'php-server.log'
         log = open(log_path, 'w', encoding='utf-8', errors='replace')
-        server = subprocess.Popen([args.php, '-S', f'127.0.0.1:{port}', '-t', str(root / 'public'),
-                                   str(root / 'public/index.php')],
+        # `public/index.php` answers 500 with a detail-free envelope and logs nothing (§6.6, correct for
+        # a host). This harness serves through a mirror of it that does NOT catch, so an uncaught
+        # exception reaches the server log and the failure names the real error. The mirror only skips
+        # the two catch blocks; routing, headers and body are the same three lines as index.php.
+        router = Path(directory) / 'diagnostic-router.php'
+        router.write_text(
+            '<?php\n'
+            'require getenv("KANDOO_APP_ROOT") . "/src/bootstrap.php";\n'
+            '$config = \\Kandoo\\Cloud\\Config::load();\n'
+            '$response = (new \\Kandoo\\Cloud\\Kernel($config->all()))->handle('
+            '\\Kandoo\\Cloud\\Http\\Request::fromGlobals());\n'
+            'http_response_code($response->status());\n'
+            'foreach ($response->headers() as $name => $value) { header($name . ": " . $value, true); }\n'
+            'header("X-Content-Type-Options: nosniff", true);\n'
+            'echo $response->body();\n')
+        env['KANDOO_APP_ROOT'] = str(root)
+        server = subprocess.Popen([args.php, '-d', 'log_errors=1', '-d', 'error_log=' + str(log_path),
+                                   '-d', 'display_errors=0', '-S', f'127.0.0.1:{port}',
+                                   '-t', str(root / 'public'), str(router)],
                                   cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=log)
 
         def server_tail(limit_bytes=900):
