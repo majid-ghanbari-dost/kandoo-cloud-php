@@ -49,7 +49,7 @@ def main():
             fail('seed failed: ' + ((seeded.stderr or seeded.stdout or '').strip() or 'no output'))
         seed = json.loads(seeded.stdout.strip().splitlines()[-1])
         limit = seed.get('public_limit')
-        token = seed.get('token')
+        token = seed.get('public_token') or seed.get('token')
         if not isinstance(limit, int) or limit < 1 or not isinstance(token, str) or token == '':
             fail('seed did not return a budget and a token')
 
@@ -69,10 +69,12 @@ def main():
                                   cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=log)
 
         def server_tail(limit_bytes=600):
+            # Called from failure paths, sometimes after the server (and the log handle) is closed.
             try:
-                log.flush()
+                if not log.closed:
+                    log.flush()
                 lines = [line.strip() for line in log_path.read_text('utf-8', 'replace').splitlines() if line.strip()]
-            except OSError:
+            except (OSError, ValueError):
                 return ''
             return ' | '.join(lines[-3:])[:limit_bytes]
 
