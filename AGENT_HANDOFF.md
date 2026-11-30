@@ -2,6 +2,40 @@
 
 This document is maintained under standing order SO-01.
 
+## MVP-1 / ORDER 17 — PHP-B lane, M-014 standing session #5 (2026-11-30)
+
+Branch `arena/20dbbb82-kandoo-cloud-php` from `main` `51a6c3a`. Backlog items were closed; this
+session made the *claims* that CI could not see into tests, and each of the four found something.
+
+**MERGED:** #39 → `a6afc5c` (retention: bounded demo outbox + coverage test), #42 → `d28e200`
+(bucket-family pruning, single-run cron, honest throughput sentence), #44 → `433226e` (public burst:
+exactly N allowed under contention), #45 → `c61089e` (forged `X-Forwarded-For` cannot mint buckets),
+#46 → `82f9aa4` (address rotation cannot multiply a stolen session), #47 (concurrency cannot multiply
+OTP guesses).
+
+**Numbers, all local/loopback on a shared runner, none of them capacity:**
+| Property | Evidence |
+|---|---|
+| public budget is exact | 10/min, 40 concurrent from one peer → exactly 10 served, 30 × 429 + Retry-After, 0 × 5xx |
+| header cannot mint buckets | 40 concurrent, distinct forged `X-Forwarded-For` prefixes, one appended client → exactly 10 served |
+| session budget beats address rotation | per-session 10/min, per-peer 1000/min, 40 concurrent reads, 40 addresses, one bearer → exactly 10 served |
+| OTP lockout is serialised | 40 concurrent wrong codes → exactly 3 attempts recorded, challenge not consumed, 0 × 5xx |
+| throughput (from #37) | 4 chains × 15 batches → 425 accepted batches/s, watermark exact on all four |
+
+**Two workflow-file lessons, both cost a run:** an unquoted colon in a step `name:` makes GitHub reject
+the whole file (run fails with **zero jobs** — check `total_count`, not the conclusion), and inserting
+a step by anchoring on its predecessor's `name:` line spliced it between `name:` and `if:`/`run:`,
+producing duplicate keys and the same zero-job failure. Write whole step blocks; verify by parsing.
+
+**Also this session:** `RetentionCoverageTest` (a migration that adds a table without a retention
+decision is now a red build), `RateBucketPruneTest` (bucket families discovered from `SHOW TABLES`),
+`CronLockDatabaseTest` (`GET_LOCK`, second run prints `CRON SKIPPED` and exits 0), and the demo outbox
+is pruned to 30 days on write because the demo kit has no cron.
+
+**Waiting on C-DESIGN / owner:** the shared visual system is still unpublished (no `assets/brand/`);
+per M-016 no UI/design PR is merged without explicit owner approval, so the public-page alignment
+stays parked — and the page itself is PHP-A's `src/Http/Html.php` with `Q-P36-01` open.
+
 ## MVP-1 / ORDER 17 — PHP-B lane, M-014 standing session #4 (2026-11-29)
 
 Branch `arena/ba47267e-kandoo-cloud-php` from `main` `1df626a`. PHP-B's three backlog items were
