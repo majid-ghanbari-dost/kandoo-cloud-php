@@ -163,6 +163,44 @@ final class HtmlRenderTest extends TestCase
         $this->assertStringNotContainsString('<code dir="ltr">payment_method</code>', $html);
     }
 
+    public function testRecordedPaymentAndBalanceStayIndependentOfPayable(): void
+    {
+        // Synthetic values intentionally do not reconcile: the page must never compute a balance.
+        $this->seedProjection([
+            'payments' => '[{"type":"cash","amount":1111},{"type":"credit","amount":2222}]',
+            'currency_unit' => 'toman',
+            'remaining_balance' => 777,
+        ]);
+        $html = $this->renderHtml();
+        $this->assertStringContainsString('25,000</bdi> ریال', $html); // original v1.0 payable_rials
+        $this->assertStringContainsString('1,111</bdi> تومان', $html);
+        $this->assertStringContainsString('2,222</bdi> تومان', $html);
+        $this->assertStringContainsString('777</bdi> تومان', $html);
+        $this->assertStringNotContainsString('21,667</bdi>', $html); // not payable minus payments
+        $this->assertStringNotContainsString('<code dir="ltr">payment_method</code>', $html);
+    }
+
+    public function testMissingBalanceIsNotCalculatedAndZeroIsNotTreatedAsMissing(): void
+    {
+        $this->seedProjection(['payments' => '[{"type":"cash","amount":5}]', 'currency_unit' => 'rial', 'remaining_balance' => null]);
+        $html = $this->renderHtml();
+        $this->assertStringContainsString('5</bdi> ریال', $html);
+        $this->assertStringNotContainsString('مانده باقی‌مانده (ثبت‌شده)', $html);
+
+        $this->gateway = new MemoryGateway();
+        $this->seedProjection(['payments' => '[{"type":"cash","amount":5}]', 'currency_unit' => 'rial', 'remaining_balance' => 0]);
+        $html = $this->renderHtml();
+        $this->assertStringContainsString('مانده باقی‌مانده (ثبت‌شده): <bdi>0</bdi> ریال', $html);
+    }
+
+    public function testRecordedCustomerNameIsEscaped(): void
+    {
+        $this->seedProjection(['customer_name' => "TEST <script>alert('synthetic')</script>"]);
+        $html = $this->renderHtml();
+        $this->assertStringContainsString('TEST &lt;script&gt;alert(&#39;synthetic&#39;)&lt;/script&gt;', $html);
+        $this->assertStringNotContainsString('<script>', $html);
+    }
+
     public function testDynamicTextIsEscaped(): void
     {
         $this->seedProjection([
