@@ -12,6 +12,9 @@ use Kandoo\Cloud\Support\RandomToken;
 /** Local-only synthetic messaging; never connects to an SMS provider. */
 final class DemoSms implements OtpTransport
 {
+    /** Demo outbox rows kept for the owner to inspect; older rows carry a phone number for no reason. */
+    private const OUTBOX_TTL_SECONDS = 2592000;
+
     private ?string $receipt=null;
     public function __construct(private array $config, private Database $db, private Clock $clock, private string $directory)
     {
@@ -39,6 +42,11 @@ final class DemoSms implements OtpTransport
         try {
             $q=$pdo->prepare('INSERT INTO cloud_demo_sms_outbox (message_id,phone,kind,body,created_at) VALUES (?,?,?,?,?)');
             $q->execute([$id,$phone,$kind,$body,$at]);
+            // The demo kit has no cron, so this table would otherwise grow forever on the owner's PC
+            // — every row carrying a phone number. Bound it here: the admin page only ever shows the
+            // newest 100 (src/Kernel.php), and 30 days is well beyond any demo session.
+            $q=$pdo->prepare('DELETE FROM cloud_demo_sms_outbox WHERE created_at < ?');
+            $q->execute([$at - self::OUTBOX_TTL_SECONDS]);
             if (file_put_contents($this->directory.'/sms.log',$line,FILE_APPEND|LOCK_EX)===false) { throw new \RuntimeException('Demo log unavailable'); }
             $pdo->commit(); $this->receipt='local-'.$id; return true;
         } catch (\Throwable $e) { if ($pdo->inTransaction()) { $pdo->rollBack(); } $this->receipt=null; return false; }
