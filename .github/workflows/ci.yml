@@ -232,6 +232,10 @@ jobs:
         if: matrix.php == '8.1'
         run: python3 tools/dev/load-otp-lockout.py --requests 40 --workers 4 --github-notice
 
+      - name: One idempotency key, one SMS under concurrency (PHP-B P-34, local only)
+        if: matrix.php == '8.1'
+        run: python3 tools/dev/load-otp-idempotent.py --requests 20 --workers 4 --github-notice
+
       - name: Ingest throughput, 4 independent chains (PHP-B P-34, local only)
         if: matrix.php == '8.1'
         run: python3 tools/dev/load-ingest-parallel.py --chains 4 --batches 15 --workers 4 --github-notice
