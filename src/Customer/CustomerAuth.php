@@ -22,13 +22,24 @@ final class CustomerAuth
         $now = $this->clock->nowUnix();
         // Idempotency keys are global but keyed before persistence: no raw key or code stored.
         $keyHash = hash_hmac('sha256', $key, $this->config['otp_pepper']);
+        $deviceHash = hash_hmac('sha256', $device, $this->config['otp_pepper']);
+        $phoneHash = hash_hmac('sha256', $phone, $this->config['otp_pepper']);
+        $day = intdiv($now, 86400) * 86400;
+        // The three rows this transaction needs are created in autocommit, BEFORE it starts, and then
+        // only locked inside it. Doing `INSERT IGNORE` under an open transaction while other requests
+        // do the same takes insert-intention and shared locks that are then upgraded to exclusive by
+        // `SELECT ... FOR UPDATE` — a deadlock recipe, and one that was reachable in practice: 20
+        // simultaneous retries of one idempotency key produced eight 500s
+        // (`SQLSTATE[40001] ... 1213 Deadlock ... CustomerAuth.php:32`). In autocommit each statement
+        // commits on its own, so a duplicate is a no-op, not a held lock.
+        foreach ([['INSERT IGNORE INTO cloud_customer_devices (device_hash) VALUES (?)', [$deviceHash]],
+                  ['INSERT IGNORE INTO cloud_otp_idempotency_locks (idempotency_hash,created_at) VALUES (?,?)', [$keyHash, $now]],
+                  ['INSERT IGNORE INTO cloud_customer_phones (phone) VALUES (?)', [$phone]]] as [$sql, $params]) {
+            $pdo->prepare($sql)->execute($params);
+        }
         $pdo->beginTransaction();
         try {
             // Lock one device row so concurrent distinct-number claims cannot exceed the daily limit.
-            $deviceHash = hash_hmac('sha256', $device, $this->config['otp_pepper']);
-            $phoneHash = hash_hmac('sha256', $phone, $this->config['otp_pepper']);
-            $day = intdiv($now, 86400) * 86400;
-            $q = $pdo->prepare('INSERT IGNORE INTO cloud_customer_devices (device_hash) VALUES (?)'); $q->execute([$deviceHash]);
             $q = $pdo->prepare('SELECT device_hash FROM cloud_customer_devices WHERE device_hash=? FOR UPDATE'); $q->execute([$deviceHash]); $q->fetch();
             $q = $pdo->prepare('SELECT phone_hash FROM cloud_customer_device_numbers WHERE device_hash=? AND day_start=? AND phone_hash=?');
             $q->execute([$deviceHash, $day, $phoneHash]);
@@ -39,9 +50,7 @@ final class CustomerAuth
                 $q = $pdo->prepare('INSERT INTO cloud_customer_device_numbers (device_hash,day_start,phone_hash) VALUES (?,?,?)');
                 $q->execute([$deviceHash,$day,$phoneHash]);
             }
-            $q = $pdo->prepare('INSERT IGNORE INTO cloud_otp_idempotency_locks (idempotency_hash,created_at) VALUES (?,?)'); $q->execute([$keyHash,$now]);
             $q = $pdo->prepare('SELECT idempotency_hash FROM cloud_otp_idempotency_locks WHERE idempotency_hash = ? FOR UPDATE'); $q->execute([$keyHash]); $q->fetch();
-            $q = $pdo->prepare('INSERT IGNORE INTO cloud_customer_phones (phone) VALUES (?)'); $q->execute([$phone]);
             $q = $pdo->prepare('SELECT phone FROM cloud_customer_phones WHERE phone = ? FOR UPDATE'); $q->execute([$phone]); $q->fetch();
             $q = $pdo->prepare('SELECT phone, challenge_id, expires_at, delivery_state, device_hash FROM cloud_otp_idempotency_locks WHERE idempotency_hash = ? AND challenge_id IS NOT NULL FOR UPDATE');
             $q->execute([$keyHash]); $prior = $q->fetch();
@@ -161,9 +170,11 @@ final class CustomerAuth
     public function resetBudget(string $phone): bool
     {
         if (!($this->config['enabled'] ?? false) || preg_match('/^\+[1-9][0-9]{7,14}$/D', $phone) !== 1) { return false; }
-        $pdo = $this->db->pdo(); $pdo->beginTransaction();
+        $pdo = $this->db->pdo();
+        // Same rule as issue(): create the row in autocommit, then only lock it inside the transaction.
+        $pdo->prepare('INSERT IGNORE INTO cloud_customer_phones (phone) VALUES (?)')->execute([$phone]);
+        $pdo->beginTransaction();
         try {
-            $q = $pdo->prepare('INSERT IGNORE INTO cloud_customer_phones (phone) VALUES (?)'); $q->execute([$phone]);
             $q = $pdo->prepare('SELECT phone FROM cloud_customer_phones WHERE phone=? FOR UPDATE'); $q->execute([$phone]); $q->fetch();
             $q = $pdo->prepare('UPDATE cloud_sms_announcements SET code_issues=0 WHERE phone=?'); $q->execute([$phone]);
             $q = $pdo->prepare('INSERT INTO cloud_admin_events (event_type,occurred_at) VALUES (?,?)');
