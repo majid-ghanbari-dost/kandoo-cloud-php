@@ -3,7 +3,9 @@
 const fs = require('fs');
 const { chromium } = require('playwright-core');
 const { assertContrast } = require('./contrast.cjs');
+const testContrastGate = require('./contrast-selftest.cjs');
 (async () => {
+  await testContrastGate();
   const [fixturePath, target] = process.argv.slice(2);
   const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
   const base = 'http://127.0.0.1:18083';
