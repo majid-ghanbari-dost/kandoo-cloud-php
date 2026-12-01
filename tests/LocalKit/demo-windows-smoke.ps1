@@ -38,6 +38,13 @@ function Invoke-SyntheticPhp {
     $global:LASTEXITCODE = $script:setupExitCode
 }
 
+$script:webExitCode = 0; $script:webCalls = 0
+function Invoke-SyntheticWebPhp {
+    $script:webCalls++
+    if ($args[0] -ne '-S' -or $args[1] -ne '192.168.1.10:8080' -or $args[2] -ne '-t') { throw 'Unexpected web server arguments' }
+    $global:LASTEXITCODE = $script:webExitCode
+}
+
 function Start-Process {
     param($FilePath, $ArgumentList, $WorkingDirectory, $WindowStyle)
     $script:startCalls++
@@ -59,6 +66,11 @@ try {
     Invoke-DemoProvision 'Invoke-SyntheticPhp' 'TEST-setup' '10.0.0.1'
     if ($script:setupCalls -ne 2) { throw 'Expected synthetic setup attempts' }
     if ((Test-Path Env:KANDOO_DEMO_DB_ROOT_PASSWORD) -or (Test-Path Env:KANDOO_DEMO_ADMIN_PASSWORD)) { throw 'Credentials survived successful setup' }
+    Invoke-DemoWebServer 'Invoke-SyntheticWebPhp' '192.168.1.10:8080' $temp
+    $script:webExitCode = 1
+    try { Invoke-DemoWebServer 'Invoke-SyntheticWebPhp' '192.168.1.10:8080' $temp; throw 'Expected web startup failure' }
+    catch { if ($_.Exception.Message -notlike 'PHP web server exited with an error*') { throw } }
+    if ($script:webCalls -ne 2) { throw 'Expected two synthetic web server calls' }
     Assert-DemoWebPortAvailable
     $script:webBusy = $true
     try { Assert-DemoWebPortAvailable; throw 'Expected busy web port failure' }
