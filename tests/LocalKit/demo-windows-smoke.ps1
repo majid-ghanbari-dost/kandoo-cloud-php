@@ -101,4 +101,7 @@ try {
     catch { if ($_.Exception.Message -notlike 'MariaDB is not listening*') { throw } }
     if ($script:startCalls -ne 2) { throw 'Missing config must not start a process' }
     Write-Output 'PASS: synthetic local kit decision smoke; no MariaDB process was launched.'
+} catch {
+    Write-Output ('::error title=Local kit synthetic smoke::' + $_.Exception.Message)
+    throw
 } finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
