@@ -20,6 +20,11 @@ regenerated per panel GET, invalid UTF-8 through `Html::e()`, harmless `%2F` pat
 with file/line and reproduction in `docs/SECURITY-REVIEW-2026-12-01.md`; the areas that were inspected and
 found sound are listed there too, so the next pass need not re-audit them blind.
 
+A third finding came from the peer review merged as #51 and was confirmed: the cron-heartbeat freshness
+threshold existed as three numbers (26 h in `bin/preflight.php`, 10 min as the `HostDiagnostics` default,
+"a few minutes" in the deploy guide), so a broken cron could pass the `--strict` gate for a full day.
+There is now one `CronHeartbeat::MAX_AGE_SECONDS = 1800` that all three read and the runbook quotes.
+
 CI run URL, head SHA and pass/fail live in the PR body, per the dispatch's reporting rule.
 
 ## MVP-1 / ORDER 17 — PHP-B lane, M-014 standing session #5 (2026-11-30)
