@@ -9,6 +9,17 @@ use Kandoo\Cloud\Database;
 /** Records completed maintenance only; old concurrent executions cannot move time backwards. */
 final class CronHeartbeat
 {
+    /**
+     * How old the last successful maintenance run may be before the host gate calls it stale.
+     *
+     * The runbook schedules `bin/cron.php` every minute, so half an hour is thirty missed runs — beyond
+     * drift or a paused container and unambiguously a broken cron entry. This is the ONLY place the
+     * number lives: `bin/preflight.php`, `HostDiagnostics` and the host runbook all quote it, because
+     * the three used to disagree (26 h, 10 min, "a few minutes") — PB-S7 in
+     * `docs/SECURITY-REVIEW-2026-12-01.md`.
+     */
+    public const MAX_AGE_SECONDS = 1800;
+
     public function __construct(private Database $db) {}
 
     public function recordSuccess(int $completedAt): void

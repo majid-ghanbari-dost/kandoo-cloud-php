@@ -16,6 +16,15 @@ namespace Kandoo\Cloud\Http;
 final class Request
 {
     /**
+     * Largest client body this application will hold in memory. `IngestService` rejects a batch above
+     * 1 MiB, but a *limit that is only declared* is not a limit: `php://input` was read whole before
+     * any check, so a chunked upload (no Content-Length) or an understated one could make the process
+     * buffer anything up to `memory_limit`. The read is capped here, one byte over the contract limit so
+     * "too large" stays detectable instead of silently truncated.
+     */
+    public const MAX_BODY_BYTES = 1048576;
+
+    /**
      * @param array<string, string> $headers  lower-cased header names → values
      * @param array<string, string> $query    query parameters (last value wins)
      */
@@ -27,6 +36,7 @@ final class Request
         private string $body = '',
         private ?int $declaredContentLength = null,
         private string $clientIp = '',
+        private bool $bodyOverflowed = false,
     ) {
         $this->method = strtoupper($method);
     }
@@ -72,7 +82,7 @@ final class Request
             }
         }
 
-        $body = file_get_contents('php://input');
+        [$body, $overflowed] = self::readLimitedBody('php://input');
         $declared = isset($headers['content-length']) && preg_match('/^\d+$/', $headers['content-length']) === 1
             ? (int) $headers['content-length']
             : null;
@@ -82,10 +92,41 @@ final class Request
             $path,
             $headers,
             $query,
-            is_string($body) ? $body : '',
+            $body,
             $declared,
             is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '',
+            $overflowed,
         );
+    }
+
+    /**
+     * Read at most MAX_BODY_BYTES + 1 bytes of a stream.
+     *
+     * The returned flag says the body was longer than the contract allows; the caller must reject the
+     * request (413) rather than parse a truncated document and answer 400 — the two are different facts
+     * and the client can act on only one of them.
+     *
+     * @return array{0: string, 1: bool}
+     */
+    public static function readLimitedBody(string $stream, int $limit = self::MAX_BODY_BYTES): array
+    {
+        $handle = @fopen($stream, 'rb');
+        if ($handle === false) {
+            return ['', false];
+        }
+        try {
+            $body = (string) stream_get_contents($handle, $limit + 1);
+        } finally {
+            fclose($handle);
+        }
+        $overflowed = strlen($body) > $limit;
+        return [$overflowed ? substr($body, 0, $limit) : $body, $overflowed];
+    }
+
+    /** True when the client sent more than MAX_BODY_BYTES; the body property holds only the head. */
+    public function bodyOverflowed(): bool
+    {
+        return $this->bodyOverflowed;
     }
 
     public function method(): string

@@ -100,7 +100,8 @@ final class IngestFlowTest extends TestCase
      * (Parser → Canonical::entryDto → requestHash/entryHash).
      * @return array<string, mixed>
      */
-    private function wireEntry(int $seq, string $previousEntryHash, ?string $operationId = null): array
+    private function wireEntry(int $seq, string $previousEntryHash, ?string $operationId = null,
+                               array $payload = ['store_name' => 'TEST Store']): array
     {
         $entry = [
             'protocol_version' => '0',
@@ -115,7 +116,7 @@ final class IngestFlowTest extends TestCase
             'operation_type' => 'invoice.draft_create',
             'base_version' => null,
             'request_hash' => '',
-            'payload' => ['store_name' => 'TEST Store'],
+            'payload' => $payload,
             'outcome' => ['status' => 'SUCCEEDED'],
             'response_snapshot' => ['status' => 200],
             'hub_recorded_at' => '2026-01-02 03:04:05',
@@ -212,6 +213,59 @@ final class IngestFlowTest extends TestCase
         ));
         $this->assertSame(404, $other->status());
         $this->assertSame(self::STORE_NOT_FOUND, $other->body());
+    }
+
+    /**
+     * P-34 review (2026-12-01) — the 1 MiB limit was a claim, not a measurement.
+     *
+     * `IngestService` step 2 compared only the DECLARED `Content-Length`, and `Request::bodyLength()` was
+     * never consulted anywhere, so a client that omits the header (chunked transfer encoding) or
+     * understates it had its batch parsed, hashed and stored at any size. The limit is now measured.
+     */
+    public function testBodyOverTheByteLimitIsRejectedWithoutAClaimedLength(): void
+    {
+        $body = $this->batchBody('TEST-batch-big', [
+            $this->wireEntry(1, self::ZERO_HASH, null, ['store_name' => str_repeat('A', 1200000)]),
+        ]);
+        $this->assertGreaterThan(Request::MAX_BODY_BYTES, strlen($body));
+        $response = $this->kernel()->handle($this->batchRequest('TEST-batch-big', $body));
+        $this->assertSame(413, $response->status());
+        $this->assertStringContainsString('"code":"PAYLOAD_TOO_LARGE"', $response->body());
+        $this->assertSame(0, $this->gateway->findStore(self::STORE)['entry_count']);
+    }
+
+    public function testAnUnderstatedContentLengthDoesNotBuyALargerBatch(): void
+    {
+        $body = $this->batchBody('TEST-batch-lying', [
+            $this->wireEntry(1, self::ZERO_HASH, null, ['store_name' => str_repeat('B', 1200000)]),
+        ]);
+        $response = $this->kernel()->handle($this->batchRequest('TEST-batch-lying', $body, [
+            'content-length' => '100',
+        ]));
+        $this->assertSame(413, $response->status());
+        $this->assertStringContainsString('"max_batch_bytes":1048576', $response->body());
+    }
+
+    /** A body read that hit the cap is overflow, not a parse error: it must answer 413, not 400. */
+    public function testAnOverflowedReadIsAnsweredAsTooLarge(): void
+    {
+        $request = new Request('POST', self::PATH, [
+            'content-type' => 'application/json', 'idempotency-key' => 'TEST-batch-overflow',
+        ], [], '{"batch_id":"TEST-batch-overflow"', null, '', true);
+        $response = $this->kernel()->handle($request);
+        $this->assertSame(413, $response->status());
+    }
+
+    /** Positive control: a batch just under the limit is still processed normally. */
+    public function testABatchJustUnderTheLimitIsStillAccepted(): void
+    {
+        $body = $this->batchBody('TEST-batch-near', [
+            $this->wireEntry(1, self::ZERO_HASH, null, ['store_name' => str_repeat('C', 900000)]),
+        ]);
+        $this->assertLessThan(Request::MAX_BODY_BYTES, strlen($body));
+        $response = $this->kernel()->handle($this->batchRequest('TEST-batch-near', $body));
+        $this->assertLessThan(400, $response->status(), $response->body());
+        $this->assertSame(1, $this->gateway->findStore(self::STORE)['entry_count']);
     }
 
     public function testFingerprintConflictIs409(): void
