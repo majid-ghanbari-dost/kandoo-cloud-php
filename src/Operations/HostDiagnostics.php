@@ -20,7 +20,7 @@ final class HostDiagnostics
     /** $tlsProbe and $ipProbe are injectable so tests never contact outside services. */
     public function __construct(private Database $db, private \Closure $tlsProbe, private \Closure $ipProbe) {}
 
-    public function run(int $now, int $heartbeatMaxAge = 600): array
+    public function run(int $now, int $heartbeatMaxAge = CronHeartbeat::MAX_AGE_SECONDS): array
     {
         $result = [
             'php_version' => PHP_VERSION,

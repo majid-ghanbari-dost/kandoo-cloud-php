@@ -13,7 +13,7 @@
 ابزار فقط‌خواندنی است: هیچ ردیف، فایل یا migration نمی‌نویسد، هیچ مقدار محرمانه‌ای چاپ نمی‌کند و امن است که روی DB واقعی اجرا شود.
 بررسی می‌کند: نسخهٔ PHP و افزونه‌های `pdo_mysql`/`mbstring`/`openssl`/`json`؛ بارگذاری `config.php`، قرار نگرفتن آن **داخل** web root و مجوز فایل (خواندنی برای دیگران در production خطاست)؛
 https بودن `base_url`؛ طول `otp_pepper`؛ بودن `backup_hmac_key`؛ فهرست `trusted_proxies`؛ محتوای `public/` (نباید dump/backup/config داشته باشد)؛
-اتصال DB و utf8mb4؛ نبودِ migration معلق؛ وجود جدول‌های زمان اجرا (نشست مشتری، OTP، سطل‌های نرخ، heartbeat)؛ و تازگی heartbeat کرون (۲۶ ساعت).
+اتصال DB و utf8mb4؛ نبودِ migration معلق؛ وجود جدول‌های زمان اجرا (نشست مشتری، OTP، سطل‌های نرخ، heartbeat)؛ و تازگی heartbeat کرون (۳۰ دقیقه، `CronHeartbeat::MAX_AGE_SECONDS`).
 
 ```text
 php bin/preflight.php                          # خط‌های PASS/WARN/FAIL؛ خروج 1 اگر FAIL

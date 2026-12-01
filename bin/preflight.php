@@ -243,11 +243,11 @@ if ($config !== null) {
         } else {
             $fail('tables', 'missing: '.implode(', ', $absent));
         }
-        $heartbeat = (new CronHeartbeat($db))->status(time(), 93600);
+        $heartbeat = (new CronHeartbeat($db))->status(time(), CronHeartbeat::MAX_AGE_SECONDS);
         if (($heartbeat['completed_at'] ?? null) === null) {
             $warn('cron_heartbeat', 'no successful maintenance run yet (expected on a fresh install)');
         } elseif ($heartbeat['fresh'] === true) {
-            $pass('cron_heartbeat', 'fresh (within 26h)');
+            $pass('cron_heartbeat', 'fresh (within '.intdiv(CronHeartbeat::MAX_AGE_SECONDS, 60).' min)');
         } else {
             $fail('cron_heartbeat', 'stale — check the cron entry before serving');
         }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kandoo\Cloud\Tests\Unit;
 
 use Kandoo\Cloud\Config;
+use Kandoo\Cloud\Operations\CronHeartbeat;
 use Kandoo\Cloud\Tests\Support\DbTestCase;
 
 /**
@@ -12,10 +13,23 @@ use Kandoo\Cloud\Tests\Support\DbTestCase;
  * installation, and it FAILS (exit 1) when a deployment mistake is planted, e.g. a config file
  * inside the web root. It must also never print a secret value.
  *
- * Runs the real CLI against the CI database with FAKE credentials; no writes, no network.
+ * Runs the real CLI against the CI database with FAKE credentials; no network. The only write is
+ * the maintenance heartbeat stamp in setUp() — the row the gate reads, not state the test asserts on.
  */
 final class PreflightTest extends DbTestCase
 {
+    /**
+     * PB-S7: the gate now calls a heartbeat older than CronHeartbeat::MAX_AGE_SECONDS stale, and a long
+     * CI job can drift past that between the cron smoke step and here. The test is about the gate's
+     * logic, not about the age of a row an earlier step wrote, so the healthy premise is re-established
+     * right before the CLI runs.
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+        (new CronHeartbeat($this->db()))->recordSuccess(time());
+    }
+
     /** @param array<string,string> $extraEnv */
     private function runCli(array $arguments, array $extraEnv = []): array
     {

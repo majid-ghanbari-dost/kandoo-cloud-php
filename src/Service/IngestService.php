@@ -105,8 +105,14 @@ final class IngestService
         }
 
         // §5.4 step 2 — DECLARED Content-Length is checked before parsing (frozen behaviour).
+        // The header is a claim, so the same step now also measures the body it received: a client that
+        // omits Content-Length (chunked) or understates it used to pass this gate and get its batch
+        // parsed, hashed and stored no matter how large it was. Both paths answer the documented 413,
+        // and `bodyOverflowed()` covers the case where the read itself hit `Request::MAX_BODY_BYTES`.
         $declared = $request->declaredContentLength();
-        if ($declared !== null && $declared > self::MAX_BATCH_BYTES) {
+        if (($declared !== null && $declared > self::MAX_BATCH_BYTES)
+            || $request->bodyLength() > self::MAX_BATCH_BYTES
+            || $request->bodyOverflowed()) {
             return $this->envelope(Envelopes::payloadTooLargeBytes());
         }
 
