@@ -70,6 +70,9 @@ try {
     $script:webExitCode = 1
     try { Invoke-DemoWebServer 'Invoke-SyntheticWebPhp' '192.168.1.10:8080' $temp; throw 'Expected web startup failure' }
     catch { if ($_.Exception.Message -notlike 'PHP web server exited with an error*') { throw } }
+    # The intentionally failed fake sets the native-process exit code; reset it so the
+    # pwsh CI shell does not report a successful smoke as exit 1 on Linux.
+    $global:LASTEXITCODE = 0
     if ($script:webCalls -ne 2) { throw 'Expected two synthetic web server calls' }
     Assert-DemoWebPortAvailable
     $script:webBusy = $true
