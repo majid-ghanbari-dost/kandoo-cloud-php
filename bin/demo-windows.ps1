@@ -69,6 +69,15 @@ function Invoke-DemoProvision([string]$Php, [string]$Setup, [string]$Ip) {
     }
 }
 
+# The built-in server stays in the foreground. Its stderr is discarded because access logs
+# contain invoice tokens; do not claim the listener is running before PHP actually binds.
+function Invoke-DemoWebServer([string]$Php, [string]$Address, [string]$Root) {
+    Write-Host "Starting local demo at http://$Address/ (Ctrl+C to stop). Admin is owner computer only."
+    Write-Host ('After startup, phone check: http://' + $Address + '/health should show {"status":"ok"} (customer app base URL: http://' + $Address + ', no path).')
+    & $Php -S $Address -t (Join-Path $Root 'public') (Join-Path $Root 'public\index.php') 2>$null
+    if ($LASTEXITCODE -ne 0) { throw 'PHP web server exited with an error; check the selected local IP, port 8080, and PHP prerequisites. No request log was saved.' }
+}
+
 if ($TestLibraryOnly) { return }
 $root = Split-Path -Parent $PSScriptRoot
 $xampp = 'C:\xampp'
@@ -94,8 +103,5 @@ $address = & $php $setup address
 if ($LASTEXITCODE -ne 0 -or !$address) { throw 'Cannot determine demo address.' }
 $env:KANDOO_CONFIG = $config
 $env:KANDOO_BLOCK_REAL_SMS = '1'
-Write-Host "Local demo running at http://$address/ (Ctrl+C to stop). Admin is owner computer only."
-Write-Host ('Phone check: open http://' + $address + '/health - it must show {"status":"ok"} (customer app base URL: http://' + $address + ', no path).')
-# PHP's built-in access log includes paths/tokens. Discard it, never write it to a log file.
-try { & $php -S $address -t (Join-Path $root 'public') (Join-Path $root 'public\index.php') 2>$null }
+try { Invoke-DemoWebServer $php $address $root }
 finally { Remove-Item Env:KANDOO_CONFIG, Env:KANDOO_BLOCK_REAL_SMS -ErrorAction SilentlyContinue }
