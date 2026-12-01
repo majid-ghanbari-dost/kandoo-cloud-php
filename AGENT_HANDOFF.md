@@ -2,6 +2,26 @@
 
 This document is maintained under standing order SO-01.
 
+## 2026-12-01 round-1 dispatch — P-34 review, second pass (session #7)
+
+Branch `arena/2ffb65a2-kandoo-cloud-php` from `43ee175`. The dispatch asked for the P-34 security and
+load review of **current** main, so the earlier write-up was treated as unproven and `src/` was re-read.
+
+**Two high findings, both fixed here, both the same defect in two places:** the request-body limit was a
+*claim*, not a measurement. `IngestService` step 2 compared only the declared `Content-Length`, and
+`Request::bodyLength()` had no caller anywhere, so a chunked upload (no header) or an understated header
+walked a batch of any size through parsing, hashing and storage; separately `Request::fromGlobals()` read
+`php://input` whole *before* any check, so an unauthenticated client could make the process buffer up to
+`memory_limit`. Now `Request::readLimitedBody()` reads at most 1 MiB + 1 and reports overflow, the same
+step-2 slot answers 413 for the measured body as well as the declared one, and
+`tests/Unit/RequestBodyCapTest.php` + four new `IngestFlowTest` cases pin both the rejection and the
+untouched just-under-limit accept. Lower findings (unthrottled `DELETE /v1/customer/session`, CSRF token
+regenerated per panel GET, invalid UTF-8 through `Html::e()`, harmless `%2F` path decoding) are documented
+with file/line and reproduction in `docs/SECURITY-REVIEW-2026-12-01.md`; the areas that were inspected and
+found sound are listed there too, so the next pass need not re-audit them blind.
+
+CI run URL, head SHA and pass/fail live in the PR body, per the dispatch's reporting rule.
+
 ## MVP-1 / ORDER 17 — PHP-B lane, M-014 standing session #5 (2026-11-30)
 
 Branch `arena/20dbbb82-kandoo-cloud-php` from `main` `51a6c3a`. Backlog items were closed; this
