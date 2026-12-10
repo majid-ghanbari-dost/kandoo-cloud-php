@@ -63,10 +63,14 @@ final class CustomerAuth
             $q = $pdo->prepare('SELECT COUNT(*) FROM cloud_otp_challenges WHERE phone = ? AND created_at > ?');
             $q->execute([$phone, $now - $this->config['issue_window_seconds']]);
             if ((int) $q->fetchColumn() >= $this->config['max_issues_per_window']) { $pdo->commit(); return ['status' => 'RATE_LIMITED']; }
-            // The same generic response applies to numbers lacking an invoice or any delivery.
+            // §5 rule 1 (and D-C): a number may request a code only when an invoice exists for it,
+            // "otherwise no SMS and a generic reply". The reply must therefore be the same one a number
+            // whose two codes are spent gets — the support outcome — because answering 400 here and 429
+            // there turned this endpoint into an oracle: anyone with a list of phone numbers could ask
+            // which of them are Kandoo customers without ever receiving an SMS.
             $q = $pdo->prepare('SELECT 1 FROM public_invoices WHERE customer_phone=? LIMIT 1');
             $q->execute([$phone]);
-            if ($q->fetchColumn() === false) { $pdo->commit(); return ['status'=>'INVALID']; }
+            if ($q->fetchColumn() === false) { $pdo->commit(); return ['status'=>'TELEGRAM']; }
             // An invoice is not an announcement. Only an actual successful announcement
             // to this phone, still attached to the same invoice phone, grants a budget.
             $q = $pdo->prepare('SELECT a.announcement_id,a.store_id FROM cloud_sms_announcements a JOIN public_invoices i ON i.store_id=a.store_id AND i.invoice_id=a.invoice_id AND i.customer_phone=a.phone WHERE a.phone=? AND a.code_issues < ? ORDER BY a.delivered_at, a.announcement_id LIMIT 1 FOR UPDATE');

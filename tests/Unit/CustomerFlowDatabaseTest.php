@@ -111,16 +111,24 @@ final class CustomerFlowDatabaseTest extends DbTestCase
         $this->assertSame(303, $logout->status());
         $this->assertStringContainsString('Max-Age=0', $logout->header('Set-Cookie'));
         $this->assertNull($auth->phoneForToken($session[1]));
-        // No invoice gets the same generic JSON envelope as malformed input, and sends no SMS.
+        // §5 rule 1: a number with no invoice gets NO SMS and the SAME generic reply as a number whose
+        // two-code budget is spent (both are numbers this service cannot serve). A distinguishable
+        // 400-vs-429 pair made this endpoint an oracle for "is this a Kandoo customer".
         $apiHeaders=['content-type'=>'application/json','idempotency-key'=>'TEST-api-no-invoice','x-kandoo-device'=>str_repeat('Q',43)];
         $noInvoice=$kernel->handle(new Request('POST','/v1/customer/otp/challenges',$apiHeaders,[],json_encode(['phone'=>'+989120000099'])));
+        $exhaustedHeaders=['content-type'=>'application/json','idempotency-key'=>'TEST-api-exhausted','x-kandoo-device'=>str_repeat('Q',43)];
+        $exhausted=$kernel->handle(new Request('POST','/v1/customer/otp/challenges',$exhaustedHeaders,[],json_encode(['phone'=>self::PHONE])));
         $badPhone=$kernel->handle(new Request('POST','/v1/customer/otp/challenges',$apiHeaders,[],json_encode(['phone'=>'bad'])));
-        $this->assertSame(400,$noInvoice->status()); $this->assertSame($badPhone->status(),$noInvoice->status());
-        $this->assertSame($badPhone->body(),$noInvoice->body()); $this->assertCount(2,$sms->codes);
+        $this->assertSame(400,$badPhone->status());
+        $this->assertSame(429,$exhausted->status());
+        $this->assertSame($exhausted->status(),$noInvoice->status());
+        $this->assertSame($exhausted->body(),$noInvoice->body());
+        $this->assertStringNotContainsString('9900000099', $noInvoice->body());
+        $this->assertCount(2,$sms->codes);
         // Three distinct numbers per device/day, including non-invoice attempts.
-        $this->assertSame('INVALID', $auth->issue('+989120000003','TEST-no-invoice',$csrf[1])['status']);
+        $this->assertSame('TELEGRAM', $auth->issue('+989120000003','TEST-no-invoice',$csrf[1])['status']);
         $this->assertSame('RATE_LIMITED', $auth->issue('+989120000004','TEST-fourth-number',$csrf[1])['status']);
-        $this->assertSame('INVALID', $auth->issue('+989120000004','TEST-other-device',str_repeat('Z',43))['status']);
+        $this->assertSame('TELEGRAM', $auth->issue('+989120000004','TEST-other-device',str_repeat('Z',43))['status']);
         // Admin reset restores announcement budget without deleting or resetting audit entries.
         $eventsBefore=(int)$pdo->query('SELECT COUNT(*) FROM cloud_admin_events')->fetchColumn();
         $this->assertTrue($auth->resetBudget(self::PHONE));
@@ -129,7 +137,7 @@ final class CustomerFlowDatabaseTest extends DbTestCase
         $clock->set(1767323045+3600);
         $this->assertNull($auth->phoneForToken($session[1]));
         $clock->set(1767398400);
-        $this->assertSame('INVALID', $auth->issue('+989120000004','TEST-new-day',$csrf[1])['status']);
+        $this->assertSame('TELEGRAM', $auth->issue('+989120000004','TEST-new-day',$csrf[1])['status']);
         foreach (['cloud_customer_sessions', 'cloud_otp_challenges', 'cloud_sms_announcements', 'cloud_customer_phones', 'cloud_otp_idempotency_locks'] as $table) { $pdo->exec('DELETE FROM '.$table); }
     }
 
