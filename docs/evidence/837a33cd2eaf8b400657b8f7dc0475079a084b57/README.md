@@ -8,6 +8,7 @@ client lanes: C-AND-CUST cannot replay an OTP path that has no language-neutral 
 
 - Branch `arena/ea520cdb-kandoo-cloud-php`, base `b3d5f02` (PR #56, green, untouched by this unit)
 - First code commit under evidence: `837a33cd2eaf8b400657b8f7dc0475079a084b57`
+- Code head with green CI: `20f94a0f2ef53278261a862ea4c3d66520cafb7b` — [run 48524451207](https://github.com/majid-ghanbari-dost/kandoo-cloud-php/actions/runs/48524451207) (Contract docs & golden, PHPUnit PHP 8.1 + MariaDB 10.6, PHPUnit PHP 8.5 + MariaDB 10.6), Local kit smoke [48524452352](https://github.com/majid-ghanbari-dost/kandoo-cloud-php/actions/runs/48524452352)
 - `#55` (`arena/9b8769d0`, head `5f1ccd4c`) is **not this lane's branch**: nothing was pushed to it, and it
   carries no review comments to answer (0 issue comments, 0 reviews on 2026-12-10). For the record, the
   R-034 table labels are swapped relative to the PR contents: #56 is this lane's PRODUCT-LOGIC §5 work,
@@ -21,6 +22,12 @@ client lanes: C-AND-CUST cannot replay an OTP path that has no language-neutral 
 | `tests/Unit/CustomerOtpSection5VectorTest.php` | replays the file against the real customer surface: DB-backed, synthetic, spy SMS transport, no network |
 | `docs/questions/Q-S5-OTP-PARITY.md` | replay request to C-AND-CUST (accept / disagree / decline) |
 | `docs/CONTRACT-ADDENDUM-V1-2-CUSTOMER-PROPOSAL.md` | one index sentence so the vector set stays complete |
+
+## What CI found on the way (fixed in this unit)
+
+The replay harness read only the literal `code` key and ignored `code_from` (`sms:N`), so every step that
+names a delivered code verified with an empty string: `idempotent-issue.verify-once` failed 400 vs 200 on
+the first head. The vector file was right; the harness was not. Fixed in `20f94a0`.
 
 ## Why a vector file and not more tests
 
