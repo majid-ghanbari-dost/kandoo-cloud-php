@@ -1,0 +1,9 @@
+task      T-004 (M-039 round) — PHP-B, PRODUCT-LOGIC §5 badges + new-invoice banner
+branch    arena/ea520cdb-kandoo-cloud-php
+pr        #56
+unit1     outstanding T-003 unit (declined-number journey) green at c2500e6, CI 48542399460
+heads     ea8f91f red (accepted throttle vectors rejected the changed default body)
+          47e2d13 green: CI 48563804463 (3/3 jobs: docs+golden, PHP 8.1, PHP 8.5; P-23 step 12 and
+          PHPUnit step 35 success) + Local kit Windows smoke 48563804439
+docs      python3 tools/ci/validate_docs.py -> all docs/golden checks passed
+status    stopped at the PM gate (agents do not merge)
