@@ -177,6 +177,17 @@ try {
     if (str_contains($page['body'], $declinedInvoice) || str_contains($page['body'], $declinedToken)) {
         throw new RuntimeException('The declined invoice is rendered on the customer page');
     }
+    // §5: the never-opened invoice is marked "new" and its store is named in the banner; opening
+    // the invoice (not listing it) is what clears the mark.
+    if (!str_contains($page['body'], 'فاکتور جدید از') || !str_contains($page['body'], 'جدید')) {
+        throw new RuntimeException('The customer page does not mark the never-opened invoice as new');
+    }
+    $own = $http($lanBase . '/account/invoices/' . $store . '/77777777-7777-4777-8777-777777777777', ['Cookie: kandoo_session=' . $token]);
+    if ($own['status'] !== 200) { throw new RuntimeException('The customer own invoice page answered ' . $own['status'] . ', expected 200'); }
+    $afterOpen = $http($lanBase . '/account/invoices', ['Cookie: kandoo_session=' . $token]);
+    if ($afterOpen['status'] !== 200 || str_contains($afterOpen['body'], 'فاکتور جدید از')) {
+        throw new RuntimeException('The "new invoice" banner survived the customer opening the invoice');
+    }
     foreach ([
         '/v1/customer/invoices/' . $store . '/' . $declinedInvoice => ['Authorization: Bearer ' . $token],
         '/account/invoices/' . $store . '/' . $declinedInvoice => ['Cookie: kandoo_session=' . $token],
@@ -186,7 +197,7 @@ try {
             throw new RuntimeException('A declined invoice answered ' . $declinedPage['status'] . ' on ' . $path . ', expected 404');
         }
     }
-    echo "R-028 row 2 declined-number journey PASS over demo HTTP: no announcement, no OTP, no SMS, and no customer page renders the declined invoice.\n";
+    echo "R-028 row 2 declined-number journey + §5 new/banner marks PASS over demo HTTP: no announcement, no OTP, no SMS, no declined invoice on the customer page, and the \"new\" mark clears only when the customer opens the invoice.\n";
 } finally {
     if (is_resource($server)) { proc_terminate($server); proc_close($server); }
     foreach (['sms.log', 'config.php'] as $file) { if (is_file($dir.'/'.$file)) { unlink($dir.'/'.$file); } }

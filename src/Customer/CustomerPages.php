@@ -86,13 +86,22 @@ final class CustomerPages
             if (!$this->allowReadSession($sessionCookie)) { return $this->tooMany(false); }
             if ($path === '/account/invoices') {
                 $html = '';
+                $all = $this->auth->invoices($phone);
                 $groups = [];
-                foreach ($this->auth->invoices($phone) as $row) { $groups[$row['store_id']][] = $row; }
+                foreach ($all as $row) { $groups[$row['store_id']][] = $row; }
                 if ($groups === []) { $html .= self::emptyState(); } else { $html .= '<h1>فاکتورهای من</h1>'; }
+                // §5: "new invoice from <store>" — stores with an invoice this customer never opened.
+                foreach (InvoiceBadges::newStores($all) as $storeName) {
+                    $html .= '<p class="new-invoice-banner">فاکتور جدید از <b>'.self::e($storeName).'</b></p>';
+                }
                 foreach ($groups as $rows) {
                     $html .= '<section><h2>'.self::e((string)$rows[0]['store_name']).'</h2><ul>';
                     foreach ($rows as $row) {
-                        $html .= '<li><a href="/account/invoices/'.self::e($row['store_id']).'/'.self::e($row['invoice_id']).'">فاکتور شماره '.self::e((string)$row['display_number']).'</a></li>';
+                        $html .= '<li><a href="/account/invoices/'.self::e($row['store_id']).'/'.self::e($row['invoice_id']).'">فاکتور شماره '.self::e((string)$row['display_number']).'</a>';
+                        foreach (InvoiceBadges::forRow($row) as $badge) {
+                            $html .= ' <span class="badge badge-'.self::e($badge).'">'.self::e(self::badgeLabel($badge)).'</span>';
+                        }
+                        $html .= '</li>';
                     }
                     $html .= '</ul></section>';
                 }
@@ -108,6 +117,8 @@ final class CustomerPages
             $row = $this->auth->invoice($phone, $m[1], $m[2]);
             if ($row === null) { return Response::emptyBody(404, ['Cache-Control' => 'no-store']); }
             if ($this->legalGate) { return Response::emptyBody(503, ['Cache-Control' => 'no-store']); }
+            // §5: opening the invoice is what clears its "new" badge; the list never does.
+            $this->auth->markViewed($phone, $m[1], $m[2]);
             return Response::html(200, Html::renderCustomerInvoicePage($row), ['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer']);
         }
         if ($path === '/v1/customer/session' && $method === 'DELETE') {
@@ -126,6 +137,7 @@ final class CustomerPages
                 $row = $this->auth->invoice($phone, $nativeInvoice[1], $nativeInvoice[2]);
                 if ($row === null) { return $this->jsonError(404, 'NOT_FOUND'); }
                 if ($this->legalGate) { return $this->jsonError(503, 'LEGAL_COPY_UNAVAILABLE'); }
+                $this->auth->markViewed($phone, $nativeInvoice[1], $nativeInvoice[2]);
                 $items = json_decode((string)$row['line_items'], true, 512, JSON_THROW_ON_ERROR);
                 if (!is_array($items)) { throw new \UnexpectedValueException('Invalid recorded invoice lines'); }
                 $safeItems = [];
@@ -150,13 +162,22 @@ final class CustomerPages
                 }
                 return Response::json(200, ['invoice'=>$invoice], ['Cache-Control'=>'no-store']);
             }
-            $groups = [];
+            $groups = []; $newStores = [];
             foreach ($this->auth->invoices($phone) as $row) {
                 $store = $row['store_id'];
-                if (!isset($groups[$store])) { $groups[$store] = ['store_id'=>$store, 'store_name'=>$row['store_name'], 'invoices'=>[]]; }
-                $groups[$store]['invoices'][] = ['invoice_id'=>$row['invoice_id'], 'display_number'=>(int)$row['display_number']];
+                $badges = InvoiceBadges::forRow($row);
+                if (!isset($groups[$store])) { $groups[$store] = ['store_id'=>$store, 'store_name'=>$row['store_name'], 'new_invoice_count'=>0, 'invoices'=>[]]; }
+                if (in_array(InvoiceBadges::NEW, $badges, true)) {
+                    $groups[$store]['new_invoice_count']++;
+                    if (!in_array((string)$row['store_name'], $newStores, true)) { $newStores[] = (string)$row['store_name']; }
+                }
+                $groups[$store]['invoices'][] = ['invoice_id'=>$row['invoice_id'],
+                    'display_number'=>(int)$row['display_number'],
+                    'issued_at'=>\Kandoo\Cloud\Service\PublicInvoiceService::formatIssuedAtIso((string)$row['issued_at']),
+                    'badges'=>$badges];
             }
-            return Response::json(200, ['stores'=>array_values($groups)], ['Cache-Control'=>'no-store']);
+            // Additive §5 fields: existing clients that ignore unknown keys see the same shape.
+            return Response::json(200, ['stores'=>array_values($groups), 'new_from_stores'=>$newStores], ['Cache-Control'=>'no-store']);
         }
         // JSON API uses explicit content type, no browser cookies, and exposes no CORS policy.
         if ($method === 'POST' && ($path === '/v1/customer/otp/challenges' || preg_match('#^/v1/customer/otp/challenges/([^/]+)/verify$#D', $path, $m) === 1)) {
@@ -229,6 +250,12 @@ final class CustomerPages
         $key = hash_hmac('sha256', $peer !== '' ? $peer : 'unknown', $this->config['otp_pepper']);
         $window = intdiv($this->clock->nowUnix(), 60) * 60;
         return $this->gateway->rateHit($scope, $key, $window, $limit);
+    }
+
+    /** §5 badge wording. Final Persian wording is the designer's call (PRODUCT-LOGIC §11). */
+    private static function badgeLabel(string $badge): string
+    {
+        return match ($badge) { InvoiceBadges::PAID => 'پرداخت‌شده', InvoiceBadges::BALANCE_DUE => 'مانده بدهی', InvoiceBadges::NEW => 'جدید', default => $badge };
     }
 
     private static function emptyState(): string

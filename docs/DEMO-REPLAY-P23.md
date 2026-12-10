@@ -17,5 +17,8 @@ profile, over real HTTP on the runner's private IPv4 interface:
   outbox), receives a session token, and over HTTP: the JSON list and the HTML page contain their own
   invoice and never the declined one; `GET /v1/customer/invoices/{store}/{declined}` and
   `GET /account/invoices/{store}/{declined}` both answer 404.
+- §5 badges and banner (T-004): the same page marks the never-opened invoice `جدید` and shows
+  `فاکتور جدید از <store>`; opening the invoice over HTTP answers 200 and the banner is gone from the
+  next render, so "new" is cleared by reading the invoice, not by listing it.
 
 Boundaries unchanged: one CI host, synthetic data, demo outbox, no real SMS, no phone, no Windows Hub.

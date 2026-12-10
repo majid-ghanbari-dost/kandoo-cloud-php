@@ -187,10 +187,27 @@ final class CustomerAuth
         } catch (\Throwable $e) { if ($pdo->inTransaction()) { $pdo->rollBack(); } throw $e; }
     }
 
+    /**
+     * Every invoice of the number, newest first, each joined with the customer's first view.
+     * The extra columns feed the §5 badges (InvoiceBadges): the balance the Hub recorded, and
+     * whether this customer has ever opened the invoice. Nothing is computed here.
+     */
     public function invoices(string $phone): array
     {
-        $q = $this->db->pdo()->prepare("SELECT store_id, invoice_id, store_name, display_number FROM public_invoices WHERE customer_phone=? AND lifecycle_status IN ('ISSUED','REVOKED','SUPERSEDED') ORDER BY issued_at DESC, invoice_id");
+        $q = $this->db->pdo()->prepare("SELECT i.store_id, i.invoice_id, i.store_name, i.display_number, i.issued_at, i.payable_rials, i.remaining_balance, i.currency_unit, v.first_viewed_at FROM public_invoices i LEFT JOIN cloud_customer_invoice_views v ON v.phone=i.customer_phone AND v.store_id=i.store_id AND v.invoice_id=i.invoice_id WHERE i.customer_phone=? AND i.lifecycle_status IN ('ISSUED','REVOKED','SUPERSEDED') ORDER BY i.issued_at DESC, i.invoice_id");
         $q->execute([$phone]); return $q->fetchAll();
+    }
+
+    /**
+     * Remember that this customer opened this invoice (§5 "new" mark). Idempotent: the first
+     * view wins, so reopening never rewrites the timestamp. Only ever called after the caller
+     * has proven the invoice belongs to the number.
+     */
+    public function markViewed(string $phone, string $store, string $invoice): void
+    {
+        if ($phone === '' || Uuid::tryNormalize($store) !== $store || Uuid::tryNormalize($invoice) !== $invoice) { return; }
+        $q = $this->db->pdo()->prepare('INSERT INTO cloud_customer_invoice_views (phone, store_id, invoice_id, first_viewed_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE first_viewed_at=first_viewed_at');
+        $q->execute([$phone, $store, $invoice, $this->clock->nowUnix()]);
     }
 
     public function invoice(string $phone, string $store, string $invoice): ?array
