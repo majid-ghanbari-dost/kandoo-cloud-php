@@ -90,7 +90,7 @@ final class CustomerOtpSection5Test extends DbTestCase
         $this->assertSame('TELEGRAM', $auth->issue(self::PHONE_UNKNOWN, 'TEST-r1-a', self::DEVICE)['status']);
         $this->assertSame('TELEGRAM', $auth->issue(self::PHONE_NO_SMS, 'TEST-r1-b', self::DEVICE)['status']);
         $this->assertCount(0, $this->sms->codes, 'a number without an eligible invoice must not receive an SMS');
-        $this->assertSame(0, $this->count('cloud_otp_challenges'));
+        $this->assertSame(0, $this->rows('cloud_otp_challenges'));
 
         // A real customer spends both codes, then gets the very same reply.
         $this->assertSame('OTP_SENT', $auth->issue(self::PHONE, 'TEST-r1-c', self::DEVICE)['status']);
@@ -130,9 +130,9 @@ final class CustomerOtpSection5Test extends DbTestCase
         $this->assertSame(2, $this->codeIssues(self::ANNOUNCEMENT2));
 
         // PO reset in admin: budget restored, audit written, delivered history untouched.
-        $events = $this->count('cloud_admin_events');
+        $events = $this->rows('cloud_admin_events');
         $this->assertTrue($auth->resetBudget(self::PHONE));
-        $this->assertSame($events + 1, $this->count('cloud_admin_events'));
+        $this->assertSame($events + 1, $this->rows('cloud_admin_events'));
         $this->assertSame(0, $this->codeIssues(self::ANNOUNCEMENT));
         $this->assertSame('OTP_SENT', $auth->issue(self::PHONE, 'TEST-r2-7', self::DEVICE)['status']);
         $this->assertCount(5, $this->sms->codes);
@@ -154,7 +154,7 @@ final class CustomerOtpSection5Test extends DbTestCase
         $this->assertSame(3, $this->attempts($id), 'attempts stop at the limit, they do not keep counting');
         $this->assertTrue($auth->challengeLocked($id, self::DEVICE));
         $this->assertFalse($auth->challengeLocked($id, self::OTHER_DEVICE), 'only the bound device learns this');
-        $this->assertSame(0, $this->count('cloud_customer_sessions'));
+        $this->assertSame(0, $this->rows('cloud_customer_sessions'));
 
         // The page sends the customer to support instead of a dead end.
         $locked = $this->kernel()->handle(new Request('POST', '/account/verify',
@@ -176,19 +176,19 @@ final class CustomerOtpSection5Test extends DbTestCase
         $this->assertSame('OTP_SENT', $auth->issue(self::PHONE, 'TEST-r4-1', self::DEVICE)['status']);
         $this->assertSame('TELEGRAM', $auth->issue(self::PHONE_UNKNOWN, 'TEST-r4-2', self::DEVICE)['status']);
         $this->assertSame('TELEGRAM', $auth->issue(self::PHONE_OTHER, 'TEST-r4-3', self::DEVICE)['status']);
-        $this->assertSame(3, $this->count('cloud_customer_device_numbers'));
+        $this->assertSame(3, $this->rows('cloud_customer_device_numbers'));
 
         $this->assertSame('RATE_LIMITED', $auth->issue('+989120000105', 'TEST-r4-4', self::DEVICE)['status']);
         // Retrying a number this device already claimed is not a new number.
         $this->assertSame('TELEGRAM', $auth->issue(self::PHONE_UNKNOWN, 'TEST-r4-5', self::DEVICE)['status']);
-        $this->assertSame(3, $this->count('cloud_customer_device_numbers'));
+        $this->assertSame(3, $this->rows('cloud_customer_device_numbers'));
 
         // Another device has its own budget; a new UTC day restores this one's.
         $this->assertSame('TELEGRAM', $auth->issue(self::PHONE_OTHER, 'TEST-r4-6', self::OTHER_DEVICE)['status']);
-        $this->assertSame(4, $this->count('cloud_customer_device_numbers'), 'the other device has one claim of its own');
+        $this->assertSame(4, $this->rows('cloud_customer_device_numbers'), 'the other device has one claim of its own');
         $this->clock->set(1767323045 + 86400);
         $this->assertSame('TELEGRAM', $auth->issue('+989120000105', 'TEST-r4-7', self::DEVICE)['status']);
-        $this->assertSame(5, $this->count('cloud_customer_device_numbers'), 'a new UTC day is a new budget');
+        $this->assertSame(5, $this->rows('cloud_customer_device_numbers'), 'a new UTC day is a new budget');
     }
 
     /** §5 R5 — separate per-IP budgets, spent before any invoice or challenge lookup. */
@@ -315,7 +315,8 @@ final class CustomerOtpSection5Test extends DbTestCase
             ->execute([$id, self::STORE, $invoice, $phone, 1767323045]);
     }
 
-    private function count(string $table): int
+    /** Row count of one table; not named count(): PHPUnit\Framework\TestCase::count() is public. */
+    private function rows(string $table): int
     {
         return (int) $this->db()->pdo()->query('SELECT COUNT(*) FROM ' . $table)->fetchColumn();
     }
