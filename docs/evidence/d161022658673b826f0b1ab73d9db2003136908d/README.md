@@ -7,6 +7,7 @@ C-AND-CUST's client guard (#144).
 
 - Branch `arena/ea520cdb-kandoo-cloud-php`, base `90ff163` (PR #56 open, untouched by this unit)
 - First code commit under evidence: `d161022658673b826f0b1ab73d9db2003136908d`
+- Code head with green CI: `c2500e6e647840dc852d9dd1b4934199a42885d5` — [run 48542399460](https://github.com/majid-ghanbari-dost/kandoo-cloud-php/actions/runs/48542399460) (all three jobs; step 12, the P-23 replay that executes `check-pages.php`, succeeded), Local kit [48542399427](https://github.com/majid-ghanbari-dost/kandoo-cloud-php/actions/runs/48542399427)
 - `#55` (`arena/9b8769d0`, head `5f1ccd4c`) stays frozen: not this lane's branch, nothing pushed to it,
   no review comments to answer (0 issue comments / 0 reviews on 2026-12-10)
 
@@ -22,6 +23,14 @@ no workflow change, no `[skip ci]`):
 | the customer page never renders it | after a real OTP login through the demo outbox: `GET /v1/customer/invoices` and `GET /account/invoices` carry the customer's own invoice and never the declined one; `GET /v1/customer/invoices/{store}/{declined}` and `GET /account/invoices/{store}/{declined}` both 404 |
 
 `docs/DEMO-REPLAY-P23.md` records the new coverage and keeps the previous boundaries honest.
+
+## What CI found on the way (fixed in this unit)
+
+The first head asked for an OTP after `AnnouncementService::send()` alone. A send only records
+`cloud_sms_delivery_requests`; the `cloud_sms_announcements` row that grants the two-code budget is
+written by `confirmDelivery()` — the operator's delivery confirmation, which the demo kit performs from
+its outbox. The server therefore answered, correctly, `429 TELEGRAM`. The journey now confirms delivery
+first and the assertion holds. Found by CI step 12 (P-23 replay), fixed in `c2500e6`.
 
 ## Commands
 
