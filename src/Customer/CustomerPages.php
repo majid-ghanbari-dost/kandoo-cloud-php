@@ -25,9 +25,9 @@ final class CustomerPages
             $api = str_starts_with($path, '/v1/customer/otp/');
             $scope = ($path === '/account/login' || $path === '/v1/customer/otp/challenges') ? 'customer_issue'
                 : (($path === '/account/verify' || preg_match('#^/v1/customer/otp/challenges/[^/]+/verify$#D', $path) === 1) ? 'customer_verify' : null);
-            if ($scope !== null && !$this->allowIp($request, $scope)) {
-                return $api ? $this->jsonError(429, 'RATE_LIMITED') : $this->page('<p>درخواست ورود انجام نشد.</p>', 429);
-            }
+            // Same uniform throttle answer as the read paths: a 429 without `Retry-After` told the
+            // client to back off but not for how long.
+            if ($scope !== null && !$this->allowIp($request, $scope)) { return $this->tooMany($api); }
         }
         if ($path === '/account/login' && $method === 'GET') {
             if ($this->auth->phoneForToken($this->cookie($request, 'kandoo_session')) !== null) {
