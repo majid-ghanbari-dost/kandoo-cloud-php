@@ -71,8 +71,15 @@ final class CustomerInvoiceBadgesDatabaseTest extends DbTestCase
         $config = self::$config; $config['customer_auth'] = $settings;
         $kernel = new Kernel($config, $gateway, $clock, $auth);
 
+        // 0) Without the opt-in the list body is exactly the shape the accepted vectors pin, so an
+        //    existing client sees no change; this pins that promise in both directions.
+        $plain = json_decode($kernel->handle(new \Kandoo\Cloud\Http\Request('GET', '/v1/customer/invoices', ['authorization'=>'Bearer '.$token]))->body(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(['stores'], array_keys($plain));
+        $this->assertSame(['store_id', 'store_name', 'invoices'], array_keys($plain['stores'][0]));
+        $this->assertSame(['invoice_id', 'display_number'], array_keys($plain['stores'][0]['invoices'][0]));
+
         // 1) JSON list: grouped by store, badges from the recorded balance only, banner data.
-        $list = $kernel->handle(new \Kandoo\Cloud\Http\Request('GET', '/v1/customer/invoices', ['authorization'=>'Bearer '.$token]));
+        $list = $kernel->handle(new \Kandoo\Cloud\Http\Request('GET', '/v1/customer/invoices', ['authorization'=>'Bearer '.$token], ['include'=>'badges']));
         $this->assertSame(200, $list->status());
         $body = json_decode($list->body(), true, 512, JSON_THROW_ON_ERROR);
         $this->assertCount(2, $body['stores']);
@@ -104,7 +111,7 @@ final class CustomerInvoiceBadgesDatabaseTest extends DbTestCase
         // 4) Opening an invoice clears its "new" badge and keeps the other store's banner.
         $open = $kernel->handle(new \Kandoo\Cloud\Http\Request('GET', '/v1/customer/invoices/'.self::ALPHA.'/'.self::PAID, ['authorization'=>'Bearer '.$token]));
         $this->assertSame(200, $open->status());
-        $after = json_decode($kernel->handle(new \Kandoo\Cloud\Http\Request('GET', '/v1/customer/invoices', ['authorization'=>'Bearer '.$token]))->body(), true, 512, JSON_THROW_ON_ERROR);
+        $after = json_decode($kernel->handle(new \Kandoo\Cloud\Http\Request('GET', '/v1/customer/invoices', ['authorization'=>'Bearer '.$token], ['include'=>'badges']))->body(), true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame([InvoiceBadges::PAID], $after['stores'][0]['invoices'][0]['badges']);
         $this->assertSame(1, $after['stores'][0]['new_invoice_count']);
         $this->assertSame(['TEST Alpha', 'TEST Beta'], $after['new_from_stores']);

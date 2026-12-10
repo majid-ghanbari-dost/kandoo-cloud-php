@@ -162,22 +162,33 @@ final class CustomerPages
                 }
                 return Response::json(200, ['invoice'=>$invoice], ['Cache-Control'=>'no-store']);
             }
+            // PRODUCT-LOGIC §5 badges are opt-in on the JSON list (`?include=badges`): the accepted
+            // cross-lane vectors pin the current list body exactly, so a client asks for the new keys
+            // instead of receiving a silent shape change. The page always shows them (§5 asks for it).
+            $withBadges = $request->queryParam('include') === 'badges';
             $groups = []; $newStores = [];
             foreach ($this->auth->invoices($phone) as $row) {
                 $store = $row['store_id'];
                 $badges = InvoiceBadges::forRow($row);
-                if (!isset($groups[$store])) { $groups[$store] = ['store_id'=>$store, 'store_name'=>$row['store_name'], 'new_invoice_count'=>0, 'invoices'=>[]]; }
-                if (in_array(InvoiceBadges::NEW, $badges, true)) {
+                if (!isset($groups[$store])) {
+                    $groups[$store] = $withBadges
+                        ? ['store_id'=>$store, 'store_name'=>$row['store_name'], 'new_invoice_count'=>0, 'invoices'=>[]]
+                        : ['store_id'=>$store, 'store_name'=>$row['store_name'], 'invoices'=>[]];
+                }
+                if ($withBadges && in_array(InvoiceBadges::NEW, $badges, true)) {
                     $groups[$store]['new_invoice_count']++;
                     if (!in_array((string)$row['store_name'], $newStores, true)) { $newStores[] = (string)$row['store_name']; }
                 }
-                $groups[$store]['invoices'][] = ['invoice_id'=>$row['invoice_id'],
-                    'display_number'=>(int)$row['display_number'],
-                    'issued_at'=>\Kandoo\Cloud\Service\PublicInvoiceService::formatIssuedAtIso((string)$row['issued_at']),
-                    'badges'=>$badges];
+                $invoice = ['invoice_id'=>$row['invoice_id'], 'display_number'=>(int)$row['display_number']];
+                if ($withBadges) {
+                    $invoice['issued_at'] = \Kandoo\Cloud\Service\PublicInvoiceService::formatIssuedAtIso((string)$row['issued_at']);
+                    $invoice['badges'] = $badges;
+                }
+                $groups[$store]['invoices'][] = $invoice;
             }
-            // Additive §5 fields: existing clients that ignore unknown keys see the same shape.
-            return Response::json(200, ['stores'=>array_values($groups), 'new_from_stores'=>$newStores], ['Cache-Control'=>'no-store']);
+            $body = ['stores'=>array_values($groups)];
+            if ($withBadges) { $body['new_from_stores'] = $newStores; }
+            return Response::json(200, $body, ['Cache-Control'=>'no-store']);
         }
         // JSON API uses explicit content type, no browser cookies, and exposes no CORS policy.
         if ($method === 'POST' && ($path === '/v1/customer/otp/challenges' || preg_match('#^/v1/customer/otp/challenges/([^/]+)/verify$#D', $path, $m) === 1)) {

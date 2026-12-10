@@ -10,15 +10,16 @@ The authenticated, default-off admin page offers an OTP budget reset. It checks 
 
 ## The list after login (PRODUCT-LOGIC §5, last bullet)
 
-After login every invoice of the number is grouped by store on `/account/invoices` and in
-`GET /v1/customer/invoices`, each with badges **paid / balance due / new**, and the page (and the JSON,
-as `new_from_stores`) names the stores that have a new invoice — the "new invoice from <store>" banner.
+After login every invoice of the number is grouped by store on `/account/invoices`, each with badges **paid / balance due / new**, and the page names the stores that have a new invoice — the "new invoice from <store>" banner.
 
 Two rules keep the badges honest. A money badge is derived only from `remaining_balance`, i.e. the balance
 the Hub *recorded*; the Cloud never computes amounts, so an invoice without a recorded balance gets no
 money badge instead of a guess (a recorded zero, or a credit, is settled). "New" means the customer has
 never opened that invoice: `cloud_customer_invoice_views` (migration `0014`) gets one row, with the first
 view time, when the **detail** route returns the invoice after the ownership check — listing never marks
-anything, a 404 records nothing, and reopening never rewrites the timestamp. The badge rules live in
+anything, a 404 records nothing, and reopening never rewrites the timestamp. The JSON list carries the same only when a client asks for it
+(`GET /v1/customer/invoices?include=badges`) — the default body is unchanged because the accepted
+cross-lane vectors pin it — and then adds `issued_at`, `badges`, `new_invoice_count` and
+`new_from_stores`. The badge rules live in
 `src/Customer/InvoiceBadges.php`; the wording of the labels is the designer's call (PRODUCT-LOGIC §11),
 and the "paper receipt" look stays with C-DESIGN (M-016): this change adds data and plain text only.
