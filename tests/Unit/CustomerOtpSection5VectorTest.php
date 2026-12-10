@@ -100,7 +100,8 @@ final class CustomerOtpSection5VectorTest extends DbTestCase
         }
         $challenge = $this->challenges[(string) $step['challenge_from']] ?? '';
         $this->assertNotSame('', $challenge, 'step ' . $step['id'] . ' refers to an issue step that returned no challenge');
-        $code = (string) ($step['code'] ?? '');
+        // `code` carries the literal case ('wrong'); `code_from` points at a delivered code ('sms:N').
+        $code = (string) ($step['code'] ?? $step['code_from'] ?? '');
         if ($code === 'wrong') {
             $code = $this->wrongCode((int) $setup['limits']['code_length']);
         } elseif (str_starts_with($code, 'sms:')) {
