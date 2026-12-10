@@ -1,0 +1,4 @@
+head     9b11bc3d270bffc28a4f88caca2f256c076d44cf
+branch   arena/ea520cdb-kandoo-cloud-php
+status   see the PR body for the run URL and the job-by-job result (agents do not merge)
+jobs     Contract docs & golden self-consistency; PHPUnit (PHP 8.1 + MariaDB 10.6); PHPUnit (PHP 8.5 + MariaDB 10.6); Local kit Windows smoke
