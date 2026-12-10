@@ -103,8 +103,19 @@ try {
         if (preg_match($pattern, $text, $match) !== 1) { throw new RuntimeException('Synthetic customer response missing expected field'); }
         return $match[1];
     };
+    // PRODUCT-LOGIC §10: test first-party shell copy on synthetic fixtures only; never
+    // constrain user-supplied store/customer/invoice text based on these labels.
+    $assertCustomerShell = static function (string $html): void {
+        if (!str_contains($html, '<html lang="fa" dir="rtl">')
+            || !str_contains($html, 'فاکتور دیجیتال کندو')
+            || str_contains($html, 'رسید') || str_contains($html, 'فاکتور رسمی')) {
+            throw new RuntimeException('Synthetic customer shell does not match Persian RTL/product wording');
+        }
+    };
+    $assertCustomerShell($page);
     [$loginPage, $loginHeaders] = $request('/account/login');
     if (!str_contains($loginHeaders[0] ?? '', ' 200 ')) { throw new RuntimeException('Synthetic login page failed'); }
+    $assertCustomerShell($loginPage);
     $csrf = $value('/name="csrf" value="([A-Za-z0-9_-]+)"/', $loginPage);
     $key = $value('/name="key" value="([A-Za-z0-9_-]+)"/', $loginPage);
     $csrfCookie = $value('/^Set-Cookie:\s*(kandoo_csrf=[A-Za-z0-9_-]+)/mi', implode("\n", $loginHeaders));
@@ -126,11 +137,14 @@ try {
     if (!str_contains($listHeaders[0] ?? '', ' 200 ') || !str_contains($list, 'TEST Store') || !str_contains($list, $detailPath)) {
         throw new RuntimeException('Synthetic customer list did not group the issued invoice under its store');
     }
+    $assertCustomerShell($list);
     [$detail, $detailHeaders] = $request($detailPath, null, $csrfCookie.'; '.$sessionCookie);
     if (!str_contains($detailHeaders[0] ?? '', ' 200 ') || !str_contains($detail, 'TEST customer')) {
         throw new RuntimeException('Synthetic customer invoice detail did not render');
     }
+    $assertCustomerShell($detail);
     echo "P-36 demo-profile HTTP OTP -> store-grouped list -> invoice detail PASS (synthetic; operator-confirmed announcement; no real SMS).\n";
+    echo "PRODUCT-LOGIC §10 synthetic public/login/list/detail: Persian RTL and product wording PASS.\n";
 } finally {
     if (is_resource($server)) { proc_terminate($server); proc_close($server); }
     foreach (['sms.log', 'config.php'] as $file) { if (is_file($dir.'/'.$file)) { unlink($dir.'/'.$file); } }
