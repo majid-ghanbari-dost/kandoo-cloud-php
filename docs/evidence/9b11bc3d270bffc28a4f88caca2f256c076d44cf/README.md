@@ -4,7 +4,12 @@
 PRODUCT-LOGIC §5 — proof that every sentence of §5 is what the running code does, plus the one place
 where it was not.
 
-- Head under evidence: `9b11bc3d270bffc28a4f88caca2f256c076d44cf`
+- First code commit (this directory's name): `9b11bc3d270bffc28a4f88caca2f256c076d44cf`
+- Code head with green CI: `2d6fd1369cd53ae4b365866f600fa30d7fb525d6` —
+  [run 48506316283](https://github.com/majid-ghanbari-dost/kandoo-cloud-php/actions/runs/48506316283)
+  (Contract docs & golden, PHPUnit 8.1 + MariaDB, PHPUnit 8.5 + MariaDB; the job fails on any skipped
+  test, so this run proves no skips), Local kit Windows smoke
+  [48506316486](https://github.com/majid-ghanbari-dost/kandoo-cloud-php/actions/runs/48506316486).
 - Branch: `arena/ea520cdb-kandoo-cloud-php`, main `fbe4518` merged in (fast-forward, main's parent)
 - Task file: `docs/tasks/PHP-B/T-001.md` on `arena/order-15-status` (M-037 §2.2 activation)
 - PR: opened from this branch; the CI run URL and pass/fail are in the PR body (agents do not merge,
@@ -23,6 +28,14 @@ where it was not.
 | a verified device is remembered | `…::testRule6_VerifiedDeviceIsRememberedAndRevocable` (no second code while the session lives, `expires_at` exact, expires at TTL, revocable) | already implemented, now pinned |
 | SMS patterns: notification without variables, OTP with one variable | `FarazAdapterTest::testBothPatternsInDryMode` (announcement `attributes` empty, OTP exactly `code`) | already implemented, pre-existing |
 
+## What CI found on the way (both fixed in this PR)
+
+1. `CustomerOtpSection5Test::count()` collided with `PHPUnit\Framework\TestCase::count()` — fatal before
+   a single test ran; the helper is a table row counter and is now `rows()`.
+2. The per-IP OTP throttle answered a bare `429` while every read throttle answers `429` **with**
+   `Retry-After: 60`. The §5 R5 test asserted the header and found the gap; the issue/verify branch now
+   returns the same uniform throttle answer (`src/Customer/CustomerPages.php`).
+
 ## The one behaviour change
 
 `src/Customer/CustomerAuth.php::issue()` — no invoice now returns the same support outcome as an
@@ -35,6 +48,8 @@ Malformed input stays `400 INVALID`; every budget, lock and lifetime is untouche
 python3 tools/ci/validate_docs.py               # docs + golden self-consistency
 php phpunit.phar --configuration phpunit.xml.dist --filter 'CustomerOtpSection5Test|CustomerFlowDatabaseTest'
 ```
+
+Result on head `2d6fd13`: 209 tests / 1776 assertions, 0 failures, 0 skipped, both PHP versions.
 
 The suite is DB-backed (`KANDOO_DB_TESTS=1` plus MariaDB 10.6), which CI provides; a sandbox without
 PHP/MariaDB cannot run it, so the authoritative result for this head is the CI run recorded in the PR
