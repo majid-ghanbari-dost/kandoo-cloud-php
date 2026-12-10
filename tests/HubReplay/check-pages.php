@@ -114,6 +114,12 @@ try {
         return ['status' => $status, 'body' => is_string($raw) ? $raw : ''];
     };
 
+    // The demo kit's delivery record for the announcement sent above: an `accepted` send only becomes a
+    // delivered announcement (the row the OTP budget hangs on) after the operator confirms delivery.
+    if ($service->confirmDelivery('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee') !== 'CONFIRMED') {
+        throw new RuntimeException('The synthetic announcement was not confirmed as delivered');
+    }
+
     // 1) Nothing to announce: no delivery request, no announcement row, nothing in the demo outbox.
     $outboxBefore = $outboxLines($dir . '/sms.log');
     $declinedSend = $service->send('ffffffff-ffff-4fff-8fff-ffffffffffff', $store, $declinedInvoice);
