@@ -82,6 +82,55 @@ try {
         throw new RuntimeException('Synthetic demo outbox link did not render the public page over private IPv4');
     }
     echo "P-36 demo-profile private IPv4 Cloud outbox -> HTTP 200 invoice page PASS (single CI host, synthetic; no real SMS).\n";
+
+    // The outbox itself is not proof of delivery; explicit confirmation simulates the
+    // local operator's demo decision before granting an OTP budget.
+    if ($service->confirmDelivery('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee') !== 'CONFIRMED') {
+        throw new RuntimeException('Synthetic announcement confirmation failed');
+    }
+    $request = static function (string $path, ?array $form = null, string $cookie = '') use ($lanBase): array {
+        $headers = ['Connection: close'];
+        if ($cookie !== '') { $headers[] = 'Cookie: '.$cookie; }
+        if ($form !== null) { $headers[] = 'Content-Type: application/x-www-form-urlencoded'; }
+        $options = ['method' => $form === null ? 'GET' : 'POST', 'header' => implode("\r\n", $headers),
+            'timeout' => 5, 'ignore_errors' => true, 'follow_location' => 0];
+        if ($form !== null) { $options['content'] = http_build_query($form); }
+        $body = file_get_contents($lanBase.$path, false, stream_context_create(['http' => $options]));
+        if (!is_string($body)) { throw new RuntimeException('Synthetic customer HTTP request failed'); }
+        return [$body, $http_response_header ?? []];
+    };
+    $value = static function (string $pattern, string $text): string {
+        if (preg_match($pattern, $text, $match) !== 1) { throw new RuntimeException('Synthetic customer response missing expected field'); }
+        return $match[1];
+    };
+    [$loginPage, $loginHeaders] = $request('/account/login');
+    if (!str_contains($loginHeaders[0] ?? '', ' 200 ')) { throw new RuntimeException('Synthetic login page failed'); }
+    $csrf = $value('/name="csrf" value="([A-Za-z0-9_-]+)"/', $loginPage);
+    $key = $value('/name="key" value="([A-Za-z0-9_-]+)"/', $loginPage);
+    $csrfCookie = $value('/^Set-Cookie:\s*(kandoo_csrf=[A-Za-z0-9_-]+)/mi', implode("\n", $loginHeaders));
+    [$verifyPage, $verifyHeaders] = $request('/account/login', ['phone'=>'+989120000001', 'csrf'=>$csrf, 'key'=>$key], $csrfCookie);
+    if (!str_contains($verifyHeaders[0] ?? '', ' 200 ')) { throw new RuntimeException('Synthetic OTP issue failed'); }
+    $challenge = $value('/name="challenge" value="([a-f0-9-]+)"/', $verifyPage);
+    $lines = file($dir.'/sms.log', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    $otpLine = json_decode((string) end($lines), true, 512, JSON_THROW_ON_ERROR);
+    if (($otpLine['kind'] ?? '') !== 'otp') { throw new RuntimeException('Synthetic OTP not present in demo outbox'); }
+    $code = $value('/([0-9]{6})$/', (string) ($otpLine['body'] ?? ''));
+    [, $sessionHeaders] = $request('/account/verify', ['csrf'=>$csrf, 'challenge'=>$challenge, 'code'=>$code], $csrfCookie);
+    if (!str_contains($sessionHeaders[0] ?? '', ' 303 ')
+        || !preg_grep('/^Location:\s*\/account\/invoices\s*$/i', $sessionHeaders)) {
+        throw new RuntimeException('Synthetic OTP verification did not redirect to invoices');
+    }
+    $sessionCookie = $value('/^Set-Cookie:\s*(kandoo_session=[A-Za-z0-9_-]+)/mi', implode("\n", $sessionHeaders));
+    [$list, $listHeaders] = $request('/account/invoices', null, $csrfCookie.'; '.$sessionCookie);
+    $detailPath = '/account/invoices/11111111-1111-4111-8111-111111111111/77777777-7777-4777-8777-777777777777';
+    if (!str_contains($listHeaders[0] ?? '', ' 200 ') || !str_contains($list, 'TEST Store') || !str_contains($list, $detailPath)) {
+        throw new RuntimeException('Synthetic customer list did not group the issued invoice under its store');
+    }
+    [$detail, $detailHeaders] = $request($detailPath, null, $csrfCookie.'; '.$sessionCookie);
+    if (!str_contains($detailHeaders[0] ?? '', ' 200 ') || !str_contains($detail, 'TEST customer')) {
+        throw new RuntimeException('Synthetic customer invoice detail did not render');
+    }
+    echo "P-36 demo-profile HTTP OTP -> store-grouped list -> invoice detail PASS (synthetic; operator-confirmed announcement; no real SMS).\n";
 } finally {
     if (is_resource($server)) { proc_terminate($server); proc_close($server); }
     foreach (['sms.log', 'config.php'] as $file) { if (is_file($dir.'/'.$file)) { unlink($dir.'/'.$file); } }
