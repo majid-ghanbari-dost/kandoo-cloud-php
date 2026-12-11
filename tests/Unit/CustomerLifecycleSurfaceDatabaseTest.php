@@ -99,12 +99,12 @@ final class CustomerLifecycleSurfaceDatabaseTest extends DbTestCase
             $this->assertSame(0, (int) $this->db()->pdo()->query('SELECT COUNT(*) FROM cloud_sms_cost_log')->fetchColumn(),
                 'a refused announcement must not reserve money');
             $this->assertSame(0, (int) $this->db()->pdo()->query('SELECT COUNT(*) FROM cloud_sms_announcements')->fetchColumn());
-            $this->assertSame(0, count(file($dir.'/sms.log', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []));
+            $this->assertSame(0, $this->outboxLines($dir), 'a refused announcement must not write to the demo outbox');
 
             // Control: the live invoice of the same number is still announced exactly as before.
             $this->assertSame('ACCEPTED', $service->send('dddddddd-dddd-4ddd-8ddd-dddddddddddd', self::ALPHA, self::ISSUED));
             $this->assertSame(1, (int) $this->db()->pdo()->query('SELECT COUNT(*) FROM cloud_sms_delivery_requests')->fetchColumn());
-            $this->assertSame(1, count(file($dir.'/sms.log', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []));
+            $this->assertSame(1, $this->outboxLines($dir));
         } finally { $this->cleanup($dir); }
     }
 
@@ -151,6 +151,14 @@ final class CustomerLifecycleSurfaceDatabaseTest extends DbTestCase
         $dir = sys_get_temp_dir().'/kandoo-lifecycle-'.bin2hex(random_bytes(4));
         mkdir($dir, 0700, true);
         return [$gateway, new Kernel($config, $gateway, $clock, new CustomerAuth($settings, $db, $clock)), $dir];
+    }
+
+    /** Lines in the demo outbox; a missing file means "nothing was written", not an error. */
+    private function outboxLines(string $dir): int
+    {
+        $file = $dir.'/sms.log';
+        if (!is_file($file)) { return 0; }
+        return count(file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
     }
 
     private function cleanup(string $dir): void
