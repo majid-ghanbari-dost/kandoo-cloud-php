@@ -211,6 +211,7 @@ final class CustomerPages
                 if ($withBadges) {
                     $invoice['issued_at'] = \Kandoo\Cloud\Service\PublicInvoiceService::formatIssuedAtIso((string)$row['issued_at']);
                     $invoice['badges'] = $badges;
+                    $invoice['lifecycle_status'] = (string) ($row['lifecycle_status'] ?? 'ISSUED');
                 }
                 $groups[$store]['invoices'][] = $invoice;
             }
@@ -318,7 +319,7 @@ final class CustomerPages
     /** §5 badge wording. Final Persian wording is the designer's call (PRODUCT-LOGIC §11). */
     private static function badgeLabel(string $badge): string
     {
-        return match ($badge) { InvoiceBadges::PAID => 'پرداخت‌شده', InvoiceBadges::BALANCE_DUE => 'مانده بدهی', InvoiceBadges::NEW => 'جدید', default => $badge };
+        return match ($badge) { InvoiceBadges::PAID => 'پرداخت‌شده', InvoiceBadges::BALANCE_DUE => 'مانده بدهی', InvoiceBadges::NEW => 'جدید', InvoiceBadges::REVOKED => 'باطل شده', InvoiceBadges::SUPERSEDED => 'جایگزین شده', default => $badge };
     }
 
     private static function emptyState(): string

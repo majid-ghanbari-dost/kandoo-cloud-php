@@ -20,7 +20,17 @@ view time, when the **detail** route returns the invoice after the ownership che
 anything, a 404 records nothing, and reopening never rewrites the timestamp. The JSON list carries the same only when a client asks for it
 (`GET /v1/customer/invoices?include=badges`) — the default body is unchanged because the accepted
 cross-lane vectors pin it — and then adds `issued_at`, `badges`, `new_invoice_count` and
-`new_from_stores`. The badge rules live in
+`new_from_stores`. A **cancelled or replaced** invoice (§3: "cancel and return are new events, never deletion or edit of
+the original") is shown as the state it is: the badge set gains `revoked` / `superseded`, which **replace**
+the money badge — a recorded balance on a revoked invoice is history, not a debt to show — and such a row
+is never counted as `new`, so the "new invoice from <store>" banner never advertises a cancellation. The
+opt-in JSON carries `lifecycle_status` as well. The same rule holds on the announcement path: only an
+`ISSUED` invoice may be announced, so a cancelled sale cannot produce a new "your invoice is ready"
+message (before this it created a delivery request and, in the demo, stranded it as `uncertain`).
+How a revocation actually *arrives* at the Cloud is a contract question and is not invented here —
+`docs/questions/Q-LIFECYCLE-ARRIVAL.md`.
+
+The badge rules live in
 `src/Customer/InvoiceBadges.php`; the wording of the labels is the designer's call (PRODUCT-LOGIC §11),
 and the "paper receipt" look stays with C-DESIGN (M-016): this change adds data and plain text only.
 

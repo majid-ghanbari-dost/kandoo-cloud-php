@@ -195,7 +195,7 @@ final class CustomerAuth
      */
     public function invoices(string $phone): array
     {
-        $q = $this->db->pdo()->prepare("SELECT i.store_id, i.invoice_id, i.store_name, i.display_number, i.issued_at, i.payable_rials, i.remaining_balance, i.currency_unit, v.first_viewed_at FROM public_invoices i LEFT JOIN cloud_customer_invoice_views v ON v.phone=i.customer_phone AND v.store_id=i.store_id AND v.invoice_id=i.invoice_id WHERE i.customer_phone=? AND i.lifecycle_status IN ('ISSUED','REVOKED','SUPERSEDED') ORDER BY i.issued_at DESC, i.invoice_id");
+        $q = $this->db->pdo()->prepare("SELECT i.store_id, i.invoice_id, i.store_name, i.display_number, i.lifecycle_status, i.issued_at, i.payable_rials, i.remaining_balance, i.currency_unit, v.first_viewed_at FROM public_invoices i LEFT JOIN cloud_customer_invoice_views v ON v.phone=i.customer_phone AND v.store_id=i.store_id AND v.invoice_id=i.invoice_id WHERE i.customer_phone=? AND i.lifecycle_status IN ('ISSUED','REVOKED','SUPERSEDED') ORDER BY i.issued_at DESC, i.invoice_id");
         $q->execute([$phone]); return $q->fetchAll();
     }
 
