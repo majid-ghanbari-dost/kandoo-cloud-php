@@ -1,4 +1,4 @@
-# T-005 evidence — PHP-B, customer-link pairing through the OTP step (±2 + §5)
+# T-005 evidence — PHP-B, customer-link pairing through the OTP step (§2 + §5)
 
 Task: `docs/tasks/PHP-B/T-005.md` (M-040 round). Branch `arena/ea520cdb-kandoo-cloud-php`, PR #56.
 Stated before coding on #55: comment 7614370804.
