@@ -41,10 +41,28 @@ final class CustomerLinkPairingDatabaseTest extends DbTestCase
     private const OTHER_PHONE = '+989120000002';
     private const SESSION = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'; // 43 chars
 
+    /**
+     * Tables this test owns. The rate buckets matter: a bucket left behind by another test carries
+     * its own window start, and this test runs on a fixed synthetic clock, so a stale row whose window
+     * is *ahead* of ours would answer 429 to the very first request (the row is neither in our window
+     * nor older). Clearing them before and after keeps the suite order-independent.
+     */
+    private const RESET = ['cloud_customer_invoice_views', 'cloud_customer_sessions', 'cloud_sms_announcements',
+        'cloud_otp_challenges', 'cloud_customer_devices', 'cloud_customer_device_numbers', 'cloud_otp_idempotency_locks',
+        'customer_read_rate_buckets', 'customer_issue_rate_buckets', 'customer_verify_rate_buckets'];
+
+    protected function tearDown(): void
+    {
+        if (static::$database !== null) {
+            foreach (self::RESET as $table) { static::$database->pdo()->exec('DELETE FROM '.$table); }
+        }
+        parent::tearDown();
+    }
+
     public function testLinkPairingSurvivesTheOtpStep(): void
     {
         $db = $this->db(); $pdo = $db->pdo();
-        foreach (['cloud_customer_invoice_views', 'cloud_customer_sessions', 'cloud_sms_announcements', 'cloud_otp_challenges', 'cloud_customer_devices', 'cloud_customer_device_numbers', 'cloud_otp_idempotency_locks'] as $table) { $pdo->exec('DELETE FROM '.$table); }
+        foreach (self::RESET as $table) { $pdo->exec('DELETE FROM '.$table); }
         $gateway = new MariaDbGateway($db); $gateway->reset();
         $gateway->seedStore(['store_id'=>self::STORE, 'active_writer_device_id'=>self::STORE, 'active_writer_epoch'=>1, 'accepted_through_seq'=>0, 'entry_count'=>0, 'head_entry_hash'=>null, 'projection_version'=>0]);
         $seed = static function (string $invoice, string $token, string $phone, int $display) use ($gateway): void {
