@@ -20,5 +20,8 @@ profile, over real HTTP on the runner's private IPv4 interface:
 - §5 badges and banner (T-004): the same page marks the never-opened invoice `جدید` and shows
   `فاکتور جدید از <store>`; opening the invoice over HTTP answers 200 and the banner is gone from the
   next render, so "new" is cleared by reading the invoice, not by listing it.
+- §2 customer-link pairing (T-005): the link the demo SMS carries, opened without a session, answers
+  the same `303` to the login page for every link; opened with the customer's session it answers `303`
+  to *that* invoice and the target renders 200. The token never appears in the redirect header.
 
 Boundaries unchanged: one CI host, synthetic data, demo outbox, no real SMS, no phone, no Windows Hub.

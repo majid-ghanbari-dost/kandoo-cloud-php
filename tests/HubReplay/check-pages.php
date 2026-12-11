@@ -111,7 +111,7 @@ try {
         if ($body !== null) { $options['header'] .= "\r\nContent-Type: application/json"; $options['content'] = $body; }
         $raw = @file_get_contents($url, false, stream_context_create(['http' => $options]));
         $status = preg_match('#^HTTP/\S+\s+(\d{3})#', $http_response_header[0] ?? '', $m) === 1 ? (int) $m[1] : 0;
-        return ['status' => $status, 'body' => is_string($raw) ? $raw : ''];
+        return ['status' => $status, 'body' => is_string($raw) ? $raw : '', 'headers' => $http_response_header ?? []];
     };
 
     // The demo kit's delivery record for the announcement sent above: an `accepted` send only becomes a
@@ -188,6 +188,25 @@ try {
     if ($afterOpen['status'] !== 200 || str_contains($afterOpen['body'], 'فاکتور جدید از')) {
         throw new RuntimeException('The "new invoice" banner survived the customer opening the invoice');
     }
+    // §2 + §5 customer-link pairing: the link the customer holds (the demo SMS carries one) survives
+    // the login. Without a session it answers the same 303 for every link; with this session it opens
+    // its own invoice. The token never appears in a redirect target.
+    $q = $db->pdo()->prepare('SELECT public_token FROM public_invoices WHERE store_id=? AND invoice_id=?');
+    $q->execute([$store, '77777777-7777-4777-8777-777777777777']);
+    $ownToken = (string) $q->fetchColumn();
+    if (!\Kandoo\Cloud\Support\RandomToken::hasValidShape($ownToken)) { throw new RuntimeException('The fixture invoice has no usable public token'); }
+    $anonLink = $http($lanBase . '/account/link/' . rawurlencode($ownToken));
+    if ($anonLink['status'] !== 303 || !str_contains(implode("\n", $anonLink['headers']), 'Location: /account/login')) {
+        throw new RuntimeException('A link without a session must send the visitor to the login page');
+    }
+    $paired = $http($lanBase . '/account/link/' . rawurlencode($ownToken), ['Cookie: kandoo_session=' . $token]);
+    $wantLocation = '/account/invoices/' . $store . '/77777777-7777-4777-8777-777777777777';
+    if ($paired['status'] !== 303 || !str_contains(implode("\n", $paired['headers']), 'Location: ' . $wantLocation)) {
+        throw new RuntimeException('A link with a session must open its own invoice, got ' . $paired['status'] . ' ' . implode(' | ', $paired['headers']));
+    }
+    if (str_contains(implode("\n", $paired['headers']), $ownToken)) { throw new RuntimeException('The link token leaked into a redirect target'); }
+    $linked = $http($lanBase . $wantLocation, ['Cookie: kandoo_session=' . $token]);
+    if ($linked['status'] !== 200) { throw new RuntimeException('The paired invoice did not open: ' . $linked['status']); }
     foreach ([
         '/v1/customer/invoices/' . $store . '/' . $declinedInvoice => ['Authorization: Bearer ' . $token],
         '/account/invoices/' . $store . '/' . $declinedInvoice => ['Cookie: kandoo_session=' . $token],
@@ -197,7 +216,7 @@ try {
             throw new RuntimeException('A declined invoice answered ' . $declinedPage['status'] . ' on ' . $path . ', expected 404');
         }
     }
-    echo "R-028 row 2 declined-number journey + §5 new/banner marks PASS over demo HTTP: no announcement, no OTP, no SMS, no declined invoice on the customer page, and the \"new\" mark clears only when the customer opens the invoice.\n";
+    echo "R-028 row 2 declined-number journey + §5 new/banner marks + customer-link pairing PASS over demo HTTP: no announcement, no OTP, no SMS, no declined invoice on the customer page, and the \"new\" mark clears only when the customer opens the invoice.\n";
 } finally {
     if (is_resource($server)) { proc_terminate($server); proc_close($server); }
     foreach (['sms.log', 'config.php'] as $file) { if (is_file($dir.'/'.$file)) { unlink($dir.'/'.$file); } }

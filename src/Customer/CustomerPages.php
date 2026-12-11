@@ -10,6 +10,7 @@ use Kandoo\Cloud\Http\Request;
 use Kandoo\Cloud\Http\Response;
 use Kandoo\Cloud\Store\StoreGateway;
 use Kandoo\Cloud\Support\Clock;
+use Kandoo\Cloud\Support\RandomToken;
 
 /** Private pages and OTP API. No token, code or phone is logged. */
 final class CustomerPages
@@ -28,6 +29,30 @@ final class CustomerPages
             // Same uniform throttle answer as the read paths: a 429 without `Retry-After` told the
             // client to back off but not for how long.
             if ($scope !== null && !$this->allowIp($request, $scope)) { return $this->tooMany($api); }
+        }
+        // PRODUCT-LOGIC §2 + §5: a capability link the customer already holds must survive the login.
+        // Without a session the answer is the same for a valid, unknown or malformed link — opening a
+        // link never says whether it exists — and only a shape-valid token is remembered, in an
+        // HttpOnly, SameSite=Strict cookie with a short life. With a session the link opens its own
+        // invoice, or answers the usual uniform 404.
+        if (preg_match('#^/account/link/([^/]+)$#D', $path, $link) === 1) {
+            if ($method !== 'GET') { return Response::emptyBody(405, ['Allow' => 'GET']); }
+            if (!$this->allowReadIp($request)) { return $this->tooMany(false); }
+            $token = $link[1];
+            $session = $this->cookie($request, 'kandoo_session');
+            $phone = $this->auth->phoneForToken($session);
+            if ($phone === null) {
+                $headers = ['Location' => '/account/login', 'Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer'];
+                if (RandomToken::hasValidShape($token)) { $headers['Set-Cookie'] = $this->pendingLinkCookie($token); }
+                return new Response(303, $headers);
+            }
+            if (!$this->allowReadSession($session)) { return $this->tooMany(false); }
+            $row = $this->auth->invoiceByPublicToken($token);
+            if ($row === null || (string) ($row['customer_phone'] ?? '') !== $phone) {
+                return Response::emptyBody(404, ['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer']);
+            }
+            return new Response(303, ['Location' => self::invoicePath((string) $row['store_id'], (string) $row['invoice_id']),
+                'Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer']);
         }
         if ($path === '/account/login' && $method === 'GET') {
             if ($this->auth->phoneForToken($this->cookie($request, 'kandoo_session')) !== null) {
@@ -56,7 +81,10 @@ final class CustomerPages
                 if ($this->auth->challengeLocked($form['challenge'] ?? '', $this->cookie($request, 'kandoo_csrf'))) { return $this->telegram(); }
                 return $this->page('<h1>کد معتبر نیست</h1><p>کد نادرست یا منقضی شده است.</p><a href="/account/login">بازگشت به ورود</a>', 400);
             }
-            return new Response(303, ['Location' => '/account/invoices', 'Cache-Control' => 'no-store', 'Set-Cookie' => 'kandoo_session='.$result['token'].'; Path=/account; Max-Age='.$this->config['session_ttl_seconds'].$this->cookieSecurity().' HttpOnly; SameSite=Strict']);
+            // The remembered link only ever lands on an invoice that belongs to the number that just
+            // verified; for any other number it is a no-op and the customer goes to the list as before.
+            $landing = self::afterLoginLocation($this->auth->invoiceByPublicToken($this->cookie($request, 'kandoo_pending_link')), $this->auth->phoneForToken($result['token']) ?? '');
+            return new Response(303, ['Location' => $landing, 'Cache-Control' => 'no-store', 'Set-Cookie' => 'kandoo_session='.$result['token'].'; Path=/account; Max-Age='.$this->config['session_ttl_seconds'].$this->cookieSecurity().' HttpOnly; SameSite=Strict']);
         }
         if ($path === '/account/logout' && $method === 'POST') {
             $form = $this->form($request);
@@ -209,6 +237,30 @@ final class CustomerPages
     }
 
     private function cookieSecurity(): string { return $this->demo ? ';' : '; Secure;'; }
+
+    /** Short-lived memory of the link the visitor arrived with; never read as a credential. */
+    private const PENDING_LINK_TTL_SECONDS = 900;
+
+    private function pendingLinkCookie(string $token): string
+    {
+        return 'kandoo_pending_link='.$token.'; Path=/account; Max-Age='.self::PENDING_LINK_TTL_SECONDS.$this->cookieSecurity().' HttpOnly; SameSite=Strict';
+    }
+
+    private static function invoicePath(string $store, string $invoice): string
+    {
+        return '/account/invoices/'.rawurlencode($store).'/'.rawurlencode($invoice);
+    }
+
+    /**
+     * Landing path after a correct code: the linked invoice when it belongs to the number that just
+     * verified, the list otherwise. Returns a moment later as a redirect, never as data.
+     * @param array<string,mixed>|null $linked
+     */
+    private static function afterLoginLocation(?array $linked, string $phone): string
+    {
+        if ($linked === null || $phone === '' || (string) ($linked['customer_phone'] ?? '') !== $phone) { return '/account/invoices'; }
+        return self::invoicePath((string) $linked['store_id'], (string) $linked['invoice_id']);
+    }
 
     /** Bearer parser shared by every native customer route (43-char unpadded base64url). */
     private function bearer(Request $request): string

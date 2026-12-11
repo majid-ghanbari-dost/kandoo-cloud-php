@@ -23,3 +23,26 @@ cross-lane vectors pin it — and then adds `issued_at`, `badges`, `new_invoice_
 `new_from_stores`. The badge rules live in
 `src/Customer/InvoiceBadges.php`; the wording of the labels is the designer's call (PRODUCT-LOGIC §11),
 and the "paper receipt" look stays with C-DESIGN (M-016): this change adds data and plain text only.
+
+## Customer-link pairing through the OTP step (§2 + §5)
+
+The link a customer holds must survive the login. `GET /account/link/{token}` takes the capability
+token from such a link:
+
+- **without a live session** it answers one identical `303 /account/login` for a valid, unknown or
+  malformed token, so opening a link never says whether it exists. A shape-valid token is remembered in
+  `kandoo_pending_link`: `Path=/account`, `HttpOnly`, `SameSite=Strict`, `Max-Age=900`, `Secure` outside
+  the demo profile. It is only a memory of where the visitor came from, never a credential;
+- **with a live session** it resolves the token exactly like the public page (shape, token-hash UNIQUE
+  index, fixed-time digest comparison, frozen lifecycle filter) and then answers `303` to *that*
+  invoice's own detail page when the invoice belongs to the session's number, and the usual uniform
+  `404` otherwise. The token never appears in a redirect target and is never logged;
+- after a correct code on `/account/verify` a remembered link lands on its own invoice, and for any
+  other number it is a no-op — the customer goes to the list exactly as before. Because that landing is
+  gated on `customer_phone === session phone`, leaving the 15-minute cookie in place cannot hand one
+  customer another customer's invoice; it simply expires.
+
+Every answer carries `Cache-Control: no-store` (plus `Referrer-Policy: no-referrer` on the redirects),
+and the route spends the same per-peer and per-session read budgets as the rest of the customer surface
+(`429` with `Retry-After: 60`). The native JSON verify response is deliberately untouched (its body is
+pinned by accepted vectors), so Android keeps resolving its stored link itself.

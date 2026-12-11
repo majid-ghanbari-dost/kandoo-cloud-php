@@ -6,6 +6,7 @@ namespace Kandoo\Cloud\Customer;
 
 use Kandoo\Cloud\Database;
 use Kandoo\Cloud\Support\Clock;
+use Kandoo\Cloud\Support\RandomToken;
 use Kandoo\Cloud\Support\Uuid;
 
 /** Database-backed OTP operations. All state transitions that affect limits lock rows. */
@@ -196,6 +197,23 @@ final class CustomerAuth
     {
         $q = $this->db->pdo()->prepare("SELECT i.store_id, i.invoice_id, i.store_name, i.display_number, i.issued_at, i.payable_rials, i.remaining_balance, i.currency_unit, v.first_viewed_at FROM public_invoices i LEFT JOIN cloud_customer_invoice_views v ON v.phone=i.customer_phone AND v.store_id=i.store_id AND v.invoice_id=i.invoice_id WHERE i.customer_phone=? AND i.lifecycle_status IN ('ISSUED','REVOKED','SUPERSEDED') ORDER BY i.issued_at DESC, i.invoice_id");
         $q->execute([$phone]); return $q->fetchAll();
+    }
+
+    /**
+     * The invoice a capability link points at (PRODUCT-LOGIC §2: the customer opens the link, then
+     * verifies by OTP). Same rules as the public page: shape first, lookup through the token-hash
+     * UNIQUE index, then a fixed-time comparison of the digest of the stored token, and the frozen
+     * lifecycle filter. Anything else behaves exactly like "unknown" — the caller must not be able
+     * to tell a wrong token from an invisible one.
+     */
+    public function invoiceByPublicToken(string $token): ?array
+    {
+        if (!RandomToken::hasValidShape($token)) { return null; }
+        $tokenHash = RandomToken::hash($token);
+        $q = $this->db->pdo()->prepare("SELECT * FROM public_invoices WHERE public_token_hash=? AND lifecycle_status IN ('ISSUED','REVOKED','SUPERSEDED')");
+        $q->execute([$tokenHash]); $row = $q->fetch();
+        if ($row === false || !hash_equals(hash('sha256', (string) $row['public_token']), $tokenHash)) { return null; }
+        return $row;
     }
 
     /**
