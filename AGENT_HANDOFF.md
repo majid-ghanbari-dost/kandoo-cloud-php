@@ -2,6 +2,25 @@
 
 This document is maintained under standing order SO-01.
 
+## 2026-12-09 — T-001 (M-037 §2.2): PRODUCT-LOGIC §5 customer OTP path, server side
+
+Task file: `docs/tasks/PHP-B/T-001.md` on `arena/order-15-status`. Choice reported 2026-12-09:
+**the server side of the customer OTP path per PRODUCT-LOGIC §5**, because that is the one place where a
+delivered rule could still be contradicted by the running code. Agents do not merge in this round
+(M-037 §1, M-038 §3), so the work waits in a PR.
+
+§5 was already implemented by P-07/P-14/P-31/P-34 — invoice-gated issuance, two codes per delivered
+notification, three wrong entries per challenge, three numbers per device per UTC day, separate per-IP
+budgets, remembered session, admin reset. What was **not** true is the "generic reply" half of the first
+bullet: a number with no invoice got `400 INVALID` while a number whose budget was spent got
+`429 TELEGRAM`, so the endpoint answered "is this a Kandoo customer?" for anyone holding a phone list,
+without sending an SMS. Both states now answer the support outcome; malformed input stays 400. The
+client-visible consequence is written up as `docs/questions/Q-P31-OTP-ELIGIBILITY.md` (open).
+
+Everything else in this task is proof rather than change: `tests/Unit/CustomerOtpSection5Test.php` has
+one DB-backed test per sentence of §5 (R1…R6), so the next reader can see which sentence a failure
+belongs to instead of re-reading four years of prose.
+
 ## 2026-12-01 round-1 dispatch — P-34 review, second pass (session #7)
 
 Branch `arena/2ffb65a2-kandoo-cloud-php` from `43ee175`. The dispatch asked for the P-34 security and

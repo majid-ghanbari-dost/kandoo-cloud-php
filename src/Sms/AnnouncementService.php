@@ -24,9 +24,15 @@ final class AnnouncementService
                 $pdo->commit();
                 return $existing['store_id'] === $storeId && $existing['invoice_id'] === $invoiceId ? 'EXISTS' : 'CONFLICT';
             }
-            $q = $pdo->prepare('SELECT customer_phone FROM public_invoices WHERE store_id=? AND invoice_id=? FOR UPDATE');
-            $q->execute([$storeId, $invoiceId]); $phone = $q->fetchColumn();
+            // PRODUCT-LOGIC §3 ("cancel and return are new events, never deletion or edit"): the contract
+            // keeps the public snapshot of a REVOKED/SUPERSEDED invoice, but a cancelled sale must never
+            // produce a new "your invoice is ready" message. Refuse before the request row and the cost
+            // reservation exist, so nothing is stranded as `uncertain` later.
+            $q = $pdo->prepare('SELECT customer_phone, lifecycle_status FROM public_invoices WHERE store_id=? AND invoice_id=? FOR UPDATE');
+            $q->execute([$storeId, $invoiceId]); $row = $q->fetch();
+            $phone = is_array($row) ? ($row['customer_phone'] ?? null) : null;
             if (!is_string($phone) || preg_match('/^\+989[0-9]{9}$/D', $phone) !== 1) { $pdo->commit(); return 'INVALID'; }
+            if ((string) ($row['lifecycle_status'] ?? '') !== 'ISSUED') { $pdo->commit(); return 'INVALID'; }
             $q = $pdo->prepare('INSERT INTO cloud_sms_delivery_requests (request_id, store_id, invoice_id, phone, state, created_at) VALUES (?, ?, ?, ?, ?, ?)');
             $q->execute([$requestId, $storeId, $invoiceId, $phone, 'pending', $this->clock->nowUnix()]);
             $this->cost?->reserve($pdo, $requestId, $storeId, 'notification', $this->clock->nowUnix());

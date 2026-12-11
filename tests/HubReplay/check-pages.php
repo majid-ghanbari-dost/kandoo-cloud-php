@@ -82,6 +82,141 @@ try {
         throw new RuntimeException('Synthetic demo outbox link did not render the public page over private IPv4');
     }
     echo "P-36 demo-profile private IPv4 Cloud outbox -> HTTP 200 invoice page PASS (single CI host, synthetic; no real SMS).\n";
+
+    // ── R-028 §2 row 2 / PRODUCT-LOGIC §3 + §5: the customer-number switch was OFF for this sale
+    // ("declined"), so the invoice is a real sale with NO number: it produces no announcement, no OTP
+    // and it never appears on any customer page. The guard is asserted over HTTP on the demo profile,
+    // next to the client-side guard C-AND-CUST keeps (#144), so both ends of the row are pinned.
+    $store = '11111111-1111-4111-8111-111111111111';
+    $declinedInvoice = '88888888-8888-4888-8888-888888888888';
+    $declinedToken = 'TESTDECLINEDINVOICETOKEN1234567';
+    $gateway = new \Kandoo\Cloud\Store\MariaDbGateway($db);
+    $gateway->seedProjection(['public_token' => $declinedToken, 'public_token_hash' => hash('sha256', $declinedToken),
+        'digital_invoice_id' => $declinedInvoice, 'invoice_id' => $declinedInvoice, 'store_id' => $store,
+        'store_name' => 'TEST Store', 'display_number' => 42, 'lifecycle_status' => 'ISSUED',
+        'issued_at' => '2026-01-02 03:04:05', 'issued_payload' => '{}', 'issued_content_sha256' => str_repeat('c', 64),
+        'payable_rials' => 5000, 'line_items' => '[]', 'customer_phone' => null]);
+    $q = $db->pdo()->prepare('SELECT customer_phone FROM public_invoices WHERE store_id=? AND invoice_id=?');
+    $q->execute([$store, '77777777-7777-4777-8777-777777777777']);
+    $phone = (string) $q->fetchColumn();
+    if (preg_match('/^\+989[0-9]{9}$/D', $phone) !== 1) { throw new RuntimeException('Fixture invoice lost its customer number'); }
+    $outboxLines = static function (string $file): int {
+        if (!is_file($file)) { return 0; }
+        $lines = file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        return is_array($lines) ? count($lines) : 0;
+    };
+    $http = static function (string $url, array $headers = [], ?string $body = null): array {
+        $options = ['method' => $body === null ? 'GET' : 'POST', 'timeout' => 5, 'ignore_errors' => true,
+            'follow_location' => 0, 'header' => implode("\r\n", $headers)];
+        if ($body !== null) { $options['header'] .= "\r\nContent-Type: application/json"; $options['content'] = $body; }
+        $raw = @file_get_contents($url, false, stream_context_create(['http' => $options]));
+        $status = preg_match('#^HTTP/\S+\s+(\d{3})#', $http_response_header[0] ?? '', $m) === 1 ? (int) $m[1] : 0;
+        return ['status' => $status, 'body' => is_string($raw) ? $raw : '', 'headers' => $http_response_header ?? []];
+    };
+
+    // The demo kit's delivery record for the announcement sent above: an `accepted` send only becomes a
+    // delivered announcement (the row the OTP budget hangs on) after the operator confirms delivery.
+    if ($service->confirmDelivery('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee') !== 'CONFIRMED') {
+        throw new RuntimeException('The synthetic announcement was not confirmed as delivered');
+    }
+
+    // 1) Nothing to announce: no delivery request, no announcement row, nothing in the demo outbox.
+    $outboxBefore = $outboxLines($dir . '/sms.log');
+    $declinedSend = $service->send('ffffffff-ffff-4fff-8fff-ffffffffffff', $store, $declinedInvoice);
+    if ($declinedSend !== 'INVALID') { throw new RuntimeException('A declined invoice must not be announced; got ' . $declinedSend); }
+    if ($outboxLines($dir . '/sms.log') !== $outboxBefore) { throw new RuntimeException('A declined invoice wrote to the SMS outbox'); }
+    foreach (['cloud_sms_announcements', 'cloud_sms_delivery_requests'] as $table) {
+        $q = $db->pdo()->prepare('SELECT COUNT(*) FROM ' . $table . ' WHERE invoice_id=?');
+        $q->execute([$declinedInvoice]);
+        if ((int) $q->fetchColumn() !== 0) { throw new RuntimeException('A declined invoice created a ' . $table . ' row'); }
+    }
+
+    // 2) A number with no invoice of its own cannot obtain a code, and gets no SMS either.
+    $ghost = $http($lanBase . '/v1/customer/otp/challenges',
+        ['X-Kandoo-Device: ' . str_repeat('J', 43), 'Idempotency-Key: TEST-declined-ghost'],
+        (string) json_encode(['phone' => '+989120000077']));
+    if ($ghost['status'] !== 429 || !str_contains($ghost['body'], 'TELEGRAM')) {
+        throw new RuntimeException('A number with no invoice must get the generic support answer; got ' . $ghost['status'] . ' ' . $ghost['body']);
+    }
+    if ($outboxLines($dir . '/sms.log') !== $outboxBefore) { throw new RuntimeException('A refused number received an SMS'); }
+
+    // 3) The customer of the announced invoice logs in over HTTP and sees only their own invoices.
+    $device = str_repeat('K', 43);
+    $issue = $http($lanBase . '/v1/customer/otp/challenges',
+        ['X-Kandoo-Device: ' . $device, 'Idempotency-Key: TEST-declined-journey-issue'],
+        (string) json_encode(['phone' => $phone]));
+    $issued = json_decode($issue['body'], true);
+    if ($issue['status'] !== 201 || !is_array($issued) || ($issued['status'] ?? '') !== 'OTP_SENT' || !is_string($issued['challenge_id'] ?? null)) {
+        throw new RuntimeException('OTP issue over demo HTTP failed: ' . $issue['status'] . ' ' . $issue['body']);
+    }
+    $code = null;
+    foreach (file($dir . '/sms.log', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+        $entry = json_decode($line, true);
+        if (is_array($entry) && ($entry['kind'] ?? '') === 'otp' && preg_match('/([0-9]{6})$/u', (string) ($entry['body'] ?? ''), $m) === 1) {
+            $code = $m[1];
+        }
+    }
+    if ($code === null) { throw new RuntimeException('The demo outbox holds no OTP for the announced invoice'); }
+    $verify = $http($lanBase . '/v1/customer/otp/challenges/' . rawurlencode((string) $issued['challenge_id']) . '/verify',
+        ['X-Kandoo-Device: ' . $device, 'Idempotency-Key: TEST-declined-journey-verify'],
+        (string) json_encode(['code' => $code]));
+    $verified = json_decode($verify['body'], true);
+    $token = is_array($verified) ? (string) ($verified['token'] ?? '') : '';
+    if ($verify['status'] !== 200 || preg_match('/^[A-Za-z0-9_-]{43}$/D', $token) !== 1) {
+        throw new RuntimeException('OTP verify over demo HTTP failed: ' . $verify['status'] . ' ' . $verify['body']);
+    }
+    $list = $http($lanBase . '/v1/customer/invoices', ['Authorization: Bearer ' . $token]);
+    if ($list['status'] !== 200 || !str_contains($list['body'], '77777777-7777-4777-8777-777777777777')) {
+        throw new RuntimeException('The customer list over demo HTTP is missing their own invoice');
+    }
+    if (str_contains($list['body'], $declinedInvoice)) { throw new RuntimeException('The declined invoice is in the customer list'); }
+    $page = $http($lanBase . '/account/invoices', ['Cookie: kandoo_session=' . $token]);
+    if ($page['status'] !== 200 || !str_contains($page['body'], 'فاکتورهای من')) {
+        throw new RuntimeException('The customer page over demo HTTP did not render');
+    }
+    if (str_contains($page['body'], $declinedInvoice) || str_contains($page['body'], $declinedToken)) {
+        throw new RuntimeException('The declined invoice is rendered on the customer page');
+    }
+    // §5: the never-opened invoice is marked "new" and its store is named in the banner; opening
+    // the invoice (not listing it) is what clears the mark.
+    if (!str_contains($page['body'], 'فاکتور جدید از') || !str_contains($page['body'], 'جدید')) {
+        throw new RuntimeException('The customer page does not mark the never-opened invoice as new');
+    }
+    $own = $http($lanBase . '/account/invoices/' . $store . '/77777777-7777-4777-8777-777777777777', ['Cookie: kandoo_session=' . $token]);
+    if ($own['status'] !== 200) { throw new RuntimeException('The customer own invoice page answered ' . $own['status'] . ', expected 200'); }
+    $afterOpen = $http($lanBase . '/account/invoices', ['Cookie: kandoo_session=' . $token]);
+    if ($afterOpen['status'] !== 200 || str_contains($afterOpen['body'], 'فاکتور جدید از')) {
+        throw new RuntimeException('The "new invoice" banner survived the customer opening the invoice');
+    }
+    // §2 + §5 customer-link pairing: the link the customer holds (the demo SMS carries one) survives
+    // the login. Without a session it answers the same 303 for every link; with this session it opens
+    // its own invoice. The token never appears in a redirect target.
+    $q = $db->pdo()->prepare('SELECT public_token FROM public_invoices WHERE store_id=? AND invoice_id=?');
+    $q->execute([$store, '77777777-7777-4777-8777-777777777777']);
+    $ownToken = (string) $q->fetchColumn();
+    if (!\Kandoo\Cloud\Support\RandomToken::hasValidShape($ownToken)) { throw new RuntimeException('The fixture invoice has no usable public token'); }
+    $anonLink = $http($lanBase . '/account/link/' . rawurlencode($ownToken));
+    if ($anonLink['status'] !== 303 || !str_contains(implode("\n", $anonLink['headers']), 'Location: /account/login')) {
+        throw new RuntimeException('A link without a session must send the visitor to the login page');
+    }
+    $paired = $http($lanBase . '/account/link/' . rawurlencode($ownToken), ['Cookie: kandoo_session=' . $token]);
+    $wantLocation = '/account/invoices/' . $store . '/77777777-7777-4777-8777-777777777777';
+    if ($paired['status'] !== 303 || !str_contains(implode("\n", $paired['headers']), 'Location: ' . $wantLocation)) {
+        throw new RuntimeException('A link with a session must open its own invoice, got ' . $paired['status'] . ' ' . implode(' | ', $paired['headers']));
+    }
+    if (str_contains(implode("\n", $paired['headers']), $ownToken)) { throw new RuntimeException('The link token leaked into a redirect target'); }
+    $linked = $http($lanBase . $wantLocation, ['Cookie: kandoo_session=' . $token]);
+    if ($linked['status'] !== 200) { throw new RuntimeException('The paired invoice did not open: ' . $linked['status']); }
+    foreach ([
+        '/v1/customer/invoices/' . $store . '/' . $declinedInvoice => ['Authorization: Bearer ' . $token],
+        '/account/invoices/' . $store . '/' . $declinedInvoice => ['Cookie: kandoo_session=' . $token],
+    ] as $path => $headers) {
+        $declinedPage = $http($lanBase . $path, $headers);
+        if ($declinedPage['status'] !== 404) {
+            throw new RuntimeException('A declined invoice answered ' . $declinedPage['status'] . ' on ' . $path . ', expected 404');
+        }
+    }
+    echo "R-028 row 2 declined-number journey + §5 new/banner marks + customer-link pairing PASS over demo HTTP: no announcement, no OTP, no SMS, no declined invoice on the customer page, and the \"new\" mark clears only when the customer opens the invoice.\n";
 } finally {
     if (is_resource($server)) { proc_terminate($server); proc_close($server); }
     foreach (['sms.log', 'config.php'] as $file) { if (is_file($dir.'/'.$file)) { unlink($dir.'/'.$file); } }

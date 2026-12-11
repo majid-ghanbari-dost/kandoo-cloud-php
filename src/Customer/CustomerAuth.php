@@ -6,6 +6,7 @@ namespace Kandoo\Cloud\Customer;
 
 use Kandoo\Cloud\Database;
 use Kandoo\Cloud\Support\Clock;
+use Kandoo\Cloud\Support\RandomToken;
 use Kandoo\Cloud\Support\Uuid;
 
 /** Database-backed OTP operations. All state transitions that affect limits lock rows. */
@@ -63,10 +64,14 @@ final class CustomerAuth
             $q = $pdo->prepare('SELECT COUNT(*) FROM cloud_otp_challenges WHERE phone = ? AND created_at > ?');
             $q->execute([$phone, $now - $this->config['issue_window_seconds']]);
             if ((int) $q->fetchColumn() >= $this->config['max_issues_per_window']) { $pdo->commit(); return ['status' => 'RATE_LIMITED']; }
-            // The same generic response applies to numbers lacking an invoice or any delivery.
+            // §5 rule 1 (and D-C): a number may request a code only when an invoice exists for it,
+            // "otherwise no SMS and a generic reply". The reply must therefore be the same one a number
+            // whose two codes are spent gets — the support outcome — because answering 400 here and 429
+            // there turned this endpoint into an oracle: anyone with a list of phone numbers could ask
+            // which of them are Kandoo customers without ever receiving an SMS.
             $q = $pdo->prepare('SELECT 1 FROM public_invoices WHERE customer_phone=? LIMIT 1');
             $q->execute([$phone]);
-            if ($q->fetchColumn() === false) { $pdo->commit(); return ['status'=>'INVALID']; }
+            if ($q->fetchColumn() === false) { $pdo->commit(); return ['status'=>'TELEGRAM']; }
             // An invoice is not an announcement. Only an actual successful announcement
             // to this phone, still attached to the same invoice phone, grants a budget.
             $q = $pdo->prepare('SELECT a.announcement_id,a.store_id FROM cloud_sms_announcements a JOIN public_invoices i ON i.store_id=a.store_id AND i.invoice_id=a.invoice_id AND i.customer_phone=a.phone WHERE a.phone=? AND a.code_issues < ? ORDER BY a.delivered_at, a.announcement_id LIMIT 1 FOR UPDATE');
@@ -183,10 +188,44 @@ final class CustomerAuth
         } catch (\Throwable $e) { if ($pdo->inTransaction()) { $pdo->rollBack(); } throw $e; }
     }
 
+    /**
+     * Every invoice of the number, newest first, each joined with the customer's first view.
+     * The extra columns feed the §5 badges (InvoiceBadges): the balance the Hub recorded, and
+     * whether this customer has ever opened the invoice. Nothing is computed here.
+     */
     public function invoices(string $phone): array
     {
-        $q = $this->db->pdo()->prepare("SELECT store_id, invoice_id, store_name, display_number FROM public_invoices WHERE customer_phone=? AND lifecycle_status IN ('ISSUED','REVOKED','SUPERSEDED') ORDER BY issued_at DESC, invoice_id");
+        $q = $this->db->pdo()->prepare("SELECT i.store_id, i.invoice_id, i.store_name, i.display_number, i.lifecycle_status, i.issued_at, i.payable_rials, i.remaining_balance, i.currency_unit, v.first_viewed_at FROM public_invoices i LEFT JOIN cloud_customer_invoice_views v ON v.phone=i.customer_phone AND v.store_id=i.store_id AND v.invoice_id=i.invoice_id WHERE i.customer_phone=? AND i.lifecycle_status IN ('ISSUED','REVOKED','SUPERSEDED') ORDER BY i.issued_at DESC, i.invoice_id");
         $q->execute([$phone]); return $q->fetchAll();
+    }
+
+    /**
+     * The invoice a capability link points at (PRODUCT-LOGIC §2: the customer opens the link, then
+     * verifies by OTP). Same rules as the public page: shape first, lookup through the token-hash
+     * UNIQUE index, then a fixed-time comparison of the digest of the stored token, and the frozen
+     * lifecycle filter. Anything else behaves exactly like "unknown" — the caller must not be able
+     * to tell a wrong token from an invisible one.
+     */
+    public function invoiceByPublicToken(string $token): ?array
+    {
+        if (!RandomToken::hasValidShape($token)) { return null; }
+        $tokenHash = RandomToken::hash($token);
+        $q = $this->db->pdo()->prepare("SELECT * FROM public_invoices WHERE public_token_hash=? AND lifecycle_status IN ('ISSUED','REVOKED','SUPERSEDED')");
+        $q->execute([$tokenHash]); $row = $q->fetch();
+        if ($row === false || !hash_equals(hash('sha256', (string) $row['public_token']), $tokenHash)) { return null; }
+        return $row;
+    }
+
+    /**
+     * Remember that this customer opened this invoice (§5 "new" mark). Idempotent: the first
+     * view wins, so reopening never rewrites the timestamp. Only ever called after the caller
+     * has proven the invoice belongs to the number.
+     */
+    public function markViewed(string $phone, string $store, string $invoice): void
+    {
+        if ($phone === '' || Uuid::tryNormalize($store) !== $store || Uuid::tryNormalize($invoice) !== $invoice) { return; }
+        $q = $this->db->pdo()->prepare('INSERT INTO cloud_customer_invoice_views (phone, store_id, invoice_id, first_viewed_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE first_viewed_at=first_viewed_at');
+        $q->execute([$phone, $store, $invoice, $this->clock->nowUnix()]);
     }
 
     public function invoice(string $phone, string $store, string $invoice): ?array

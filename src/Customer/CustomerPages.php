@@ -10,6 +10,7 @@ use Kandoo\Cloud\Http\Request;
 use Kandoo\Cloud\Http\Response;
 use Kandoo\Cloud\Store\StoreGateway;
 use Kandoo\Cloud\Support\Clock;
+use Kandoo\Cloud\Support\RandomToken;
 
 /** Private pages and OTP API. No token, code or phone is logged. */
 final class CustomerPages
@@ -25,9 +26,33 @@ final class CustomerPages
             $api = str_starts_with($path, '/v1/customer/otp/');
             $scope = ($path === '/account/login' || $path === '/v1/customer/otp/challenges') ? 'customer_issue'
                 : (($path === '/account/verify' || preg_match('#^/v1/customer/otp/challenges/[^/]+/verify$#D', $path) === 1) ? 'customer_verify' : null);
-            if ($scope !== null && !$this->allowIp($request, $scope)) {
-                return $api ? $this->jsonError(429, 'RATE_LIMITED') : $this->page('<p>درخواست ورود انجام نشد.</p>', 429);
+            // Same uniform throttle answer as the read paths: a 429 without `Retry-After` told the
+            // client to back off but not for how long.
+            if ($scope !== null && !$this->allowIp($request, $scope)) { return $this->tooMany($api); }
+        }
+        // PRODUCT-LOGIC §2 + §5: a capability link the customer already holds must survive the login.
+        // Without a session the answer is the same for a valid, unknown or malformed link — opening a
+        // link never says whether it exists — and only a shape-valid token is remembered, in an
+        // HttpOnly, SameSite=Strict cookie with a short life. With a session the link opens its own
+        // invoice, or answers the usual uniform 404.
+        if (preg_match('#^/account/link/([^/]+)$#D', $path, $link) === 1) {
+            if ($method !== 'GET') { return Response::emptyBody(405, ['Allow' => 'GET']); }
+            if (!$this->allowReadIp($request)) { return $this->tooMany(false); }
+            $token = $link[1];
+            $session = $this->cookie($request, 'kandoo_session');
+            $phone = $this->auth->phoneForToken($session);
+            if ($phone === null) {
+                $headers = ['Location' => '/account/login', 'Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer'];
+                if (RandomToken::hasValidShape($token)) { $headers['Set-Cookie'] = $this->pendingLinkCookie($token); }
+                return new Response(303, $headers);
             }
+            if (!$this->allowReadSession($session)) { return $this->tooMany(false); }
+            $row = $this->auth->invoiceByPublicToken($token);
+            if ($row === null || (string) ($row['customer_phone'] ?? '') !== $phone) {
+                return Response::emptyBody(404, ['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer']);
+            }
+            return new Response(303, ['Location' => self::invoicePath((string) $row['store_id'], (string) $row['invoice_id']),
+                'Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer']);
         }
         if ($path === '/account/login' && $method === 'GET') {
             if ($this->auth->phoneForToken($this->cookie($request, 'kandoo_session')) !== null) {
@@ -56,7 +81,10 @@ final class CustomerPages
                 if ($this->auth->challengeLocked($form['challenge'] ?? '', $this->cookie($request, 'kandoo_csrf'))) { return $this->telegram(); }
                 return $this->page('<h1>کد معتبر نیست</h1><p>کد نادرست یا منقضی شده است.</p><a href="/account/login">بازگشت به ورود</a>', 400);
             }
-            return new Response(303, ['Location' => '/account/invoices', 'Cache-Control' => 'no-store', 'Set-Cookie' => 'kandoo_session='.$result['token'].'; Path=/account; Max-Age='.$this->config['session_ttl_seconds'].$this->cookieSecurity().' HttpOnly; SameSite=Strict']);
+            // The remembered link only ever lands on an invoice that belongs to the number that just
+            // verified; for any other number it is a no-op and the customer goes to the list as before.
+            $landing = self::afterLoginLocation($this->auth->invoiceByPublicToken($this->cookie($request, 'kandoo_pending_link')), $this->auth->phoneForToken($result['token']) ?? '');
+            return new Response(303, ['Location' => $landing, 'Cache-Control' => 'no-store', 'Set-Cookie' => 'kandoo_session='.$result['token'].'; Path=/account; Max-Age='.$this->config['session_ttl_seconds'].$this->cookieSecurity().' HttpOnly; SameSite=Strict']);
         }
         if ($path === '/account/logout' && $method === 'POST') {
             $form = $this->form($request);
@@ -86,13 +114,22 @@ final class CustomerPages
             if (!$this->allowReadSession($sessionCookie)) { return $this->tooMany(false); }
             if ($path === '/account/invoices') {
                 $html = '';
+                $all = $this->auth->invoices($phone);
                 $groups = [];
-                foreach ($this->auth->invoices($phone) as $row) { $groups[$row['store_id']][] = $row; }
+                foreach ($all as $row) { $groups[$row['store_id']][] = $row; }
                 if ($groups === []) { $html .= self::emptyState(); } else { $html .= '<h1>فاکتورهای من</h1>'; }
+                // §5: "new invoice from <store>" — stores with an invoice this customer never opened.
+                foreach (InvoiceBadges::newStores($all) as $storeName) {
+                    $html .= '<p class="new-invoice-banner">فاکتور جدید از <b>'.self::e($storeName).'</b></p>';
+                }
                 foreach ($groups as $rows) {
                     $html .= '<section><h2>'.self::e((string)$rows[0]['store_name']).'</h2><ul>';
                     foreach ($rows as $row) {
-                        $html .= '<li><a href="/account/invoices/'.self::e($row['store_id']).'/'.self::e($row['invoice_id']).'">فاکتور شماره '.self::e((string)$row['display_number']).'</a></li>';
+                        $html .= '<li><a href="/account/invoices/'.self::e($row['store_id']).'/'.self::e($row['invoice_id']).'">فاکتور شماره '.self::e((string)$row['display_number']).'</a>';
+                        foreach (InvoiceBadges::forRow($row) as $badge) {
+                            $html .= ' <span class="badge badge-'.self::e($badge).'">'.self::e(self::badgeLabel($badge)).'</span>';
+                        }
+                        $html .= '</li>';
                     }
                     $html .= '</ul></section>';
                 }
@@ -108,6 +145,8 @@ final class CustomerPages
             $row = $this->auth->invoice($phone, $m[1], $m[2]);
             if ($row === null) { return Response::emptyBody(404, ['Cache-Control' => 'no-store']); }
             if ($this->legalGate) { return Response::emptyBody(503, ['Cache-Control' => 'no-store']); }
+            // §5: opening the invoice is what clears its "new" badge; the list never does.
+            $this->auth->markViewed($phone, $m[1], $m[2]);
             return Response::html(200, Html::renderCustomerInvoicePage($row), ['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer']);
         }
         if ($path === '/v1/customer/session' && $method === 'DELETE') {
@@ -126,6 +165,7 @@ final class CustomerPages
                 $row = $this->auth->invoice($phone, $nativeInvoice[1], $nativeInvoice[2]);
                 if ($row === null) { return $this->jsonError(404, 'NOT_FOUND'); }
                 if ($this->legalGate) { return $this->jsonError(503, 'LEGAL_COPY_UNAVAILABLE'); }
+                $this->auth->markViewed($phone, $nativeInvoice[1], $nativeInvoice[2]);
                 $items = json_decode((string)$row['line_items'], true, 512, JSON_THROW_ON_ERROR);
                 if (!is_array($items)) { throw new \UnexpectedValueException('Invalid recorded invoice lines'); }
                 $safeItems = [];
@@ -150,13 +190,34 @@ final class CustomerPages
                 }
                 return Response::json(200, ['invoice'=>$invoice], ['Cache-Control'=>'no-store']);
             }
-            $groups = [];
+            // PRODUCT-LOGIC §5 badges are opt-in on the JSON list (`?include=badges`): the accepted
+            // cross-lane vectors pin the current list body exactly, so a client asks for the new keys
+            // instead of receiving a silent shape change. The page always shows them (§5 asks for it).
+            $withBadges = $request->queryParam('include') === 'badges';
+            $groups = []; $newStores = [];
             foreach ($this->auth->invoices($phone) as $row) {
                 $store = $row['store_id'];
-                if (!isset($groups[$store])) { $groups[$store] = ['store_id'=>$store, 'store_name'=>$row['store_name'], 'invoices'=>[]]; }
-                $groups[$store]['invoices'][] = ['invoice_id'=>$row['invoice_id'], 'display_number'=>(int)$row['display_number']];
+                $badges = InvoiceBadges::forRow($row);
+                if (!isset($groups[$store])) {
+                    $groups[$store] = $withBadges
+                        ? ['store_id'=>$store, 'store_name'=>$row['store_name'], 'new_invoice_count'=>0, 'invoices'=>[]]
+                        : ['store_id'=>$store, 'store_name'=>$row['store_name'], 'invoices'=>[]];
+                }
+                if ($withBadges && in_array(InvoiceBadges::NEW, $badges, true)) {
+                    $groups[$store]['new_invoice_count']++;
+                    if (!in_array((string)$row['store_name'], $newStores, true)) { $newStores[] = (string)$row['store_name']; }
+                }
+                $invoice = ['invoice_id'=>$row['invoice_id'], 'display_number'=>(int)$row['display_number']];
+                if ($withBadges) {
+                    $invoice['issued_at'] = \Kandoo\Cloud\Service\PublicInvoiceService::formatIssuedAtIso((string)$row['issued_at']);
+                    $invoice['badges'] = $badges;
+                    $invoice['lifecycle_status'] = (string) ($row['lifecycle_status'] ?? 'ISSUED');
+                }
+                $groups[$store]['invoices'][] = $invoice;
             }
-            return Response::json(200, ['stores'=>array_values($groups)], ['Cache-Control'=>'no-store']);
+            $body = ['stores'=>array_values($groups)];
+            if ($withBadges) { $body['new_from_stores'] = $newStores; }
+            return Response::json(200, $body, ['Cache-Control'=>'no-store']);
         }
         // JSON API uses explicit content type, no browser cookies, and exposes no CORS policy.
         if ($method === 'POST' && ($path === '/v1/customer/otp/challenges' || preg_match('#^/v1/customer/otp/challenges/([^/]+)/verify$#D', $path, $m) === 1)) {
@@ -177,6 +238,30 @@ final class CustomerPages
     }
 
     private function cookieSecurity(): string { return $this->demo ? ';' : '; Secure;'; }
+
+    /** Short-lived memory of the link the visitor arrived with; never read as a credential. */
+    private const PENDING_LINK_TTL_SECONDS = 900;
+
+    private function pendingLinkCookie(string $token): string
+    {
+        return 'kandoo_pending_link='.$token.'; Path=/account; Max-Age='.self::PENDING_LINK_TTL_SECONDS.$this->cookieSecurity().' HttpOnly; SameSite=Strict';
+    }
+
+    private static function invoicePath(string $store, string $invoice): string
+    {
+        return '/account/invoices/'.rawurlencode($store).'/'.rawurlencode($invoice);
+    }
+
+    /**
+     * Landing path after a correct code: the linked invoice when it belongs to the number that just
+     * verified, the list otherwise. Returns a moment later as a redirect, never as data.
+     * @param array<string,mixed>|null $linked
+     */
+    private static function afterLoginLocation(?array $linked, string $phone): string
+    {
+        if ($linked === null || $phone === '' || (string) ($linked['customer_phone'] ?? '') !== $phone) { return '/account/invoices'; }
+        return self::invoicePath((string) $linked['store_id'], (string) $linked['invoice_id']);
+    }
 
     /** Bearer parser shared by every native customer route (43-char unpadded base64url). */
     private function bearer(Request $request): string
@@ -229,6 +314,12 @@ final class CustomerPages
         $key = hash_hmac('sha256', $peer !== '' ? $peer : 'unknown', $this->config['otp_pepper']);
         $window = intdiv($this->clock->nowUnix(), 60) * 60;
         return $this->gateway->rateHit($scope, $key, $window, $limit);
+    }
+
+    /** §5 badge wording. Final Persian wording is the designer's call (PRODUCT-LOGIC §11). */
+    private static function badgeLabel(string $badge): string
+    {
+        return match ($badge) { InvoiceBadges::PAID => 'پرداخت‌شده', InvoiceBadges::BALANCE_DUE => 'مانده بدهی', InvoiceBadges::NEW => 'جدید', InvoiceBadges::REVOKED => 'باطل شده', InvoiceBadges::SUPERSEDED => 'جایگزین شده', default => $badge };
     }
 
     private static function emptyState(): string
