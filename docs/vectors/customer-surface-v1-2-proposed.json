@@ -27,7 +27,7 @@
       "phone_declined": "has no invoice of its own; the only sale without a number in this store is invoice_declined"
     }
   },
-  "step_semantics": "`method` + `path` (+ `query`, `headers`, `body`) is one HTTP request. `expect.http` is the status, `expect.headers` must match exactly, `expect.body` follows the comparison rule above, `expect.absent` lists substrings that must not appear. Every response must carry `Cache-Control: no-store` (the harness checks it for every step).",
+  "step_semantics": "`method` + `path` (+ `query`, `headers`, `body`) is one HTTP request. `expect.http` is the status, `expect.headers` must match exactly, `expect.body` follows the comparison rule above, `expect.absent` lists substrings that must not appear. Every response must carry `Cache-Control: no-store` (the harness checks it for every step). Each scenario starts from the `setup` state: the fixtures are not re-seeded between scenarios, and the only state a scenario mutates — which invoices this customer has already opened — is cleared before it runs.",
   "client_obligations": [
     "Group the list by store and never merge two stores into one row.",
     "Render `badges` in the order received: `paid` or `balance_due` first when a balance was recorded, `new` last; a missing money badge means the Hub recorded no balance and the client must not compute one.",

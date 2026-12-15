@@ -91,6 +91,9 @@ final class CustomerSurfaceVectorTest extends DbTestCase
 
         $steps = 0;
         foreach ($vectors['scenarios'] as $scenario) {
+            // Each scenario starts from the setup state: the fixtures stay, the only thing a scenario
+            // mutates is "when this customer first opened an invoice", so that is what is cleared here.
+            $pdo->exec('DELETE FROM cloud_customer_invoice_views');
             foreach ($scenario['steps'] as $step) {
                 $label = $scenario['id'].'/'.$step['id'];
                 $headers = [];
