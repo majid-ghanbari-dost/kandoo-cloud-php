@@ -170,6 +170,29 @@ try {
         throw new RuntimeException('Synthetic customer invoice detail did not render');
     }
     $assertCustomerShell($detail);
+    // A forged logout must not revoke the session; a valid logout must revoke the
+    // server-side token, not merely clear the browser cookie. Reuse the old cookie
+    // after logout to test that distinction without printing any secret.
+    [, $forgedLogout] = $request('/account/logout', ['csrf'=>str_repeat('Z', 43)], $csrfCookie.'; '.$sessionCookie);
+    if (!str_contains($forgedLogout[0] ?? '', ' 403 ')) {
+        throw new RuntimeException('Synthetic logout accepted an invalid CSRF token');
+    }
+    [, $stillLoggedIn] = $request($detailPath, null, $csrfCookie.'; '.$sessionCookie);
+    if (!str_contains($stillLoggedIn[0] ?? '', ' 200 ')) {
+        throw new RuntimeException('Invalid logout unexpectedly revoked the synthetic session');
+    }
+    [, $logoutHeaders] = $request('/account/logout', ['csrf'=>$csrf], $csrfCookie.'; '.$sessionCookie);
+    if (!str_contains($logoutHeaders[0] ?? '', ' 303 ')
+        || !preg_grep('/^Location:\s*\/account\/login\s*$/i', $logoutHeaders)
+        || !preg_grep('/^Set-Cookie:\s*kandoo_session=;.*Max-Age=0/i', $logoutHeaders)) {
+        throw new RuntimeException('Synthetic logout did not clear the session cookie and redirect');
+    }
+    [, $staleHeaders] = $request($detailPath, null, $csrfCookie.'; '.$sessionCookie);
+    if (!str_contains($staleHeaders[0] ?? '', ' 303 ')
+        || !preg_grep('/^Location:\s*\/account\/login\s*$/i', $staleHeaders)) {
+        throw new RuntimeException('Revoked synthetic session still accesses account detail');
+    }
+    echo "PRODUCT-LOGIC §5 synthetic HTTP logout: CSRF guard and server-side session revocation PASS.\n";
     echo "P-36 demo-profile HTTP OTP -> store-grouped list -> invoice detail PASS (synthetic; operator-confirmed announcement; no real SMS).\n";
     echo "PRODUCT-LOGIC §10 synthetic public/login/list/detail: Persian RTL and product wording PASS.\n";
     echo "PRODUCT-LOGIC §2/§5 synthetic account isolation: anonymous redirect and other customer 404 PASS.\n";
