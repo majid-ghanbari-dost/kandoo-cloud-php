@@ -48,6 +48,7 @@ $demo['base_url'] = $lanBase;
 $dir = sys_get_temp_dir().'/p36-lan-'.bin2hex(random_bytes(8));
 if (!mkdir($dir, 0700)) { throw new RuntimeException('Cannot create private demo test directory'); }
 $server = null;
+$otherInvoice = \Kandoo\Cloud\Support\RandomToken::uuidV4();
 try {
     $lanConfig = $dir.'/config.php';
     file_put_contents($lanConfig, "<?php\nreturn ".var_export($demo, true).";\n", LOCK_EX);
@@ -83,6 +84,12 @@ try {
     }
     echo "P-36 demo-profile private IPv4 Cloud outbox -> HTTP 200 invoice page PASS (single CI host, synthetic; no real SMS).\n";
 
+    // The outbox itself is not proof of delivery; explicit confirmation simulates the
+    // local operator's demo decision before granting an OTP budget.
+    if ($service->confirmDelivery('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee') !== 'CONFIRMED') {
+        throw new RuntimeException('Synthetic announcement confirmation failed');
+    }
+
     // ── R-028 §2 row 2 / PRODUCT-LOGIC §3 + §5: the customer-number switch was OFF for this sale
     // ("declined"), so the invoice is a real sale with NO number: it produces no announcement, no OTP
     // and it never appears on any customer page. The guard is asserted over HTTP on the demo profile,
@@ -113,12 +120,6 @@ try {
         $status = preg_match('#^HTTP/\S+\s+(\d{3})#', $http_response_header[0] ?? '', $m) === 1 ? (int) $m[1] : 0;
         return ['status' => $status, 'body' => is_string($raw) ? $raw : '', 'headers' => $http_response_header ?? []];
     };
-
-    // The demo kit's delivery record for the announcement sent above: an `accepted` send only becomes a
-    // delivered announcement (the row the OTP budget hangs on) after the operator confirms delivery.
-    if ($service->confirmDelivery('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee') !== 'CONFIRMED') {
-        throw new RuntimeException('The synthetic announcement was not confirmed as delivered');
-    }
 
     // 1) Nothing to announce: no delivery request, no announcement row, nothing in the demo outbox.
     $outboxBefore = $outboxLines($dir . '/sms.log');
@@ -165,21 +166,21 @@ try {
     if ($verify['status'] !== 200 || preg_match('/^[A-Za-z0-9_-]{43}$/D', $token) !== 1) {
         throw new RuntimeException('OTP verify over demo HTTP failed: ' . $verify['status'] . ' ' . $verify['body']);
     }
-    $list = $http($lanBase . '/v1/customer/invoices', ['Authorization: Bearer ' . $token]);
-    if ($list['status'] !== 200 || !str_contains($list['body'], '77777777-7777-4777-8777-777777777777')) {
+    $jsonList = $http($lanBase . '/v1/customer/invoices', ['Authorization: Bearer ' . $token]);
+    if ($jsonList['status'] !== 200 || !str_contains($jsonList['body'], '77777777-7777-4777-8777-777777777777')) {
         throw new RuntimeException('The customer list over demo HTTP is missing their own invoice');
     }
-    if (str_contains($list['body'], $declinedInvoice)) { throw new RuntimeException('The declined invoice is in the customer list'); }
-    $page = $http($lanBase . '/account/invoices', ['Cookie: kandoo_session=' . $token]);
-    if ($page['status'] !== 200 || !str_contains($page['body'], 'فاکتورهای من')) {
+    if (str_contains($jsonList['body'], $declinedInvoice)) { throw new RuntimeException('The declined invoice is in the customer list'); }
+    $customerPage = $http($lanBase . '/account/invoices', ['Cookie: kandoo_session=' . $token]);
+    if ($customerPage['status'] !== 200 || !str_contains($customerPage['body'], 'فاکتورهای من')) {
         throw new RuntimeException('The customer page over demo HTTP did not render');
     }
-    if (str_contains($page['body'], $declinedInvoice) || str_contains($page['body'], $declinedToken)) {
+    if (str_contains($customerPage['body'], $declinedInvoice) || str_contains($customerPage['body'], $declinedToken)) {
         throw new RuntimeException('The declined invoice is rendered on the customer page');
     }
     // §5: the never-opened invoice is marked "new" and its store is named in the banner; opening
     // the invoice (not listing it) is what clears the mark.
-    if (!str_contains($page['body'], 'فاکتور جدید از') || !str_contains($page['body'], 'جدید')) {
+    if (!str_contains($customerPage['body'], 'فاکتور جدید از') || !str_contains($customerPage['body'], 'جدید')) {
         throw new RuntimeException('The customer page does not mark the never-opened invoice as new');
     }
     $own = $http($lanBase . '/account/invoices/' . $store . '/77777777-7777-4777-8777-777777777777', ['Cookie: kandoo_session=' . $token]);
@@ -217,8 +218,118 @@ try {
         }
     }
     echo "R-028 row 2 declined-number journey + §5 new/banner marks + customer-link pairing PASS over demo HTTP: no announcement, no OTP, no SMS, no declined invoice on the customer page, and the \"new\" mark clears only when the customer opens the invoice.\n";
+
+    $request = static function (string $path, ?array $form = null, string $cookie = '') use ($lanBase): array {
+        $headers = ['Connection: close'];
+        if ($cookie !== '') { $headers[] = 'Cookie: '.$cookie; }
+        if ($form !== null) { $headers[] = 'Content-Type: application/x-www-form-urlencoded'; }
+        $options = ['method' => $form === null ? 'GET' : 'POST', 'header' => implode("\r\n", $headers),
+            'timeout' => 5, 'ignore_errors' => true, 'follow_location' => 0];
+        if ($form !== null) { $options['content'] = http_build_query($form); }
+        $body = file_get_contents($lanBase.$path, false, stream_context_create(['http' => $options]));
+        if (!is_string($body)) { throw new RuntimeException('Synthetic customer HTTP request failed'); }
+        return [$body, $http_response_header ?? []];
+    };
+    $value = static function (string $pattern, string $text): string {
+        if (preg_match($pattern, $text, $match) !== 1) { throw new RuntimeException('Synthetic customer response missing expected field'); }
+        return $match[1];
+    };
+    // PRODUCT-LOGIC §10: test first-party shell copy on synthetic fixtures only; never
+    // constrain user-supplied store/customer/invoice text based on these labels.
+    $assertCustomerShell = static function (string $html): void {
+        if (!str_contains($html, '<html lang="fa" dir="rtl">')
+            || !str_contains($html, 'فاکتور دیجیتال کندو')
+            || str_contains($html, 'رسید') || str_contains($html, 'فاکتور رسمی')) {
+            throw new RuntimeException('Synthetic customer shell does not match Persian RTL/product wording');
+        }
+    };
+    $assertCustomerShell($page);
+    $storeId = '11111111-1111-4111-8111-111111111111';
+    $detailPath = '/account/invoices/'.$storeId.'/77777777-7777-4777-8777-777777777777';
+    [, $anonymousHeaders] = $request($detailPath);
+    if (!str_contains($anonymousHeaders[0] ?? '', ' 303 ')
+        || !preg_grep('/^Location:\s*\/account\/login\s*$/i', $anonymousHeaders)) {
+        throw new RuntimeException('Anonymous account detail did not redirect to login');
+    }
+    // A second, synthetic customer owns an issued invoice in the SAME store.
+    // A random identity avoids colliding with any earlier test fixture.
+    $otherToken = \Kandoo\Cloud\Support\RandomToken::generate();
+    (new \Kandoo\Cloud\Store\MariaDbGateway($db))->seedProjection([
+        'public_token'=>$otherToken, 'public_token_hash'=>hash('sha256', $otherToken),
+        'digital_invoice_id'=>\Kandoo\Cloud\Support\RandomToken::uuidV4(),
+        'invoice_id'=>$otherInvoice, 'store_id'=>$storeId, 'store_name'=>'TEST Store',
+        'display_number'=>987, 'lifecycle_status'=>'ISSUED', 'issued_at'=>'2026-01-02 03:04:05',
+        'issued_payload'=>'{}', 'issued_content_sha256'=>str_repeat('a', 64),
+        'payable_rials'=>1000, 'line_items'=>'[]', 'customer_phone'=>'+989120000002',
+        'customer_name'=>'TEST Other Customer',
+    ]);
+    [$loginPage, $loginHeaders] = $request('/account/login');
+    if (!str_contains($loginHeaders[0] ?? '', ' 200 ')) { throw new RuntimeException('Synthetic login page failed'); }
+    $assertCustomerShell($loginPage);
+    $csrf = $value('/name="csrf" value="([A-Za-z0-9_-]+)"/', $loginPage);
+    $key = $value('/name="key" value="([A-Za-z0-9_-]+)"/', $loginPage);
+    $csrfCookie = $value('/^Set-Cookie:\s*(kandoo_csrf=[A-Za-z0-9_-]+)/mi', implode("\n", $loginHeaders));
+    [$verifyPage, $verifyHeaders] = $request('/account/login', ['phone'=>'+989120000001', 'csrf'=>$csrf, 'key'=>$key], $csrfCookie);
+    if (!str_contains($verifyHeaders[0] ?? '', ' 200 ')) { throw new RuntimeException('Synthetic OTP issue failed'); }
+    $challenge = $value('/name="challenge" value="([a-f0-9-]+)"/', $verifyPage);
+    $lines = file($dir.'/sms.log', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    $otpLine = json_decode((string) end($lines), true, 512, JSON_THROW_ON_ERROR);
+    if (($otpLine['kind'] ?? '') !== 'otp') { throw new RuntimeException('Synthetic OTP not present in demo outbox'); }
+    $code = $value('/([0-9]{6})$/', (string) ($otpLine['body'] ?? ''));
+    [, $sessionHeaders] = $request('/account/verify', ['csrf'=>$csrf, 'challenge'=>$challenge, 'code'=>$code], $csrfCookie);
+    if (!str_contains($sessionHeaders[0] ?? '', ' 303 ')
+        || !preg_grep('/^Location:\s*\/account\/invoices\s*$/i', $sessionHeaders)) {
+        throw new RuntimeException('Synthetic OTP verification did not redirect to invoices');
+    }
+    $sessionCookie = $value('/^Set-Cookie:\s*(kandoo_session=[A-Za-z0-9_-]+)/mi', implode("\n", $sessionHeaders));
+    [$list, $listHeaders] = $request('/account/invoices', null, $csrfCookie.'; '.$sessionCookie);
+    $otherPath = '/account/invoices/'.$storeId.'/'.$otherInvoice;
+    if (!str_contains($listHeaders[0] ?? '', ' 200 ') || !str_contains($list, 'TEST Store') || !str_contains($list, $detailPath)) {
+        throw new RuntimeException('Synthetic customer list did not group the issued invoice under its store');
+    }
+    if (str_contains($list, $otherInvoice) || str_contains($list, 'TEST Other Customer') || str_contains($list, 'فاکتور شماره 987')) {
+        throw new RuntimeException('Synthetic customer list exposed another customer invoice');
+    }
+    [, $otherHeaders] = $request($otherPath, null, $csrfCookie.'; '.$sessionCookie);
+    if (!str_contains($otherHeaders[0] ?? '', ' 404 ')) {
+        throw new RuntimeException('Synthetic customer session could open another customer account detail');
+    }
+    $assertCustomerShell($list);
+    [$detail, $detailHeaders] = $request($detailPath, null, $csrfCookie.'; '.$sessionCookie);
+    if (!str_contains($detailHeaders[0] ?? '', ' 200 ') || !str_contains($detail, 'TEST customer')) {
+        throw new RuntimeException('Synthetic customer invoice detail did not render');
+    }
+    $assertCustomerShell($detail);
+    // A forged logout must not revoke the session; a valid logout must revoke the
+    // server-side token, not merely clear the browser cookie. Reuse the old cookie
+    // after logout to test that distinction without printing any secret.
+    [, $forgedLogout] = $request('/account/logout', ['csrf'=>str_repeat('Z', 43)], $csrfCookie.'; '.$sessionCookie);
+    if (!str_contains($forgedLogout[0] ?? '', ' 403 ')) {
+        throw new RuntimeException('Synthetic logout accepted an invalid CSRF token');
+    }
+    [, $stillLoggedIn] = $request($detailPath, null, $csrfCookie.'; '.$sessionCookie);
+    if (!str_contains($stillLoggedIn[0] ?? '', ' 200 ')) {
+        throw new RuntimeException('Invalid logout unexpectedly revoked the synthetic session');
+    }
+    [, $logoutHeaders] = $request('/account/logout', ['csrf'=>$csrf], $csrfCookie.'; '.$sessionCookie);
+    if (!str_contains($logoutHeaders[0] ?? '', ' 303 ')
+        || !preg_grep('/^Location:\s*\/account\/login\s*$/i', $logoutHeaders)
+        || !preg_grep('/^Set-Cookie:\s*kandoo_session=;.*Max-Age=0/i', $logoutHeaders)) {
+        throw new RuntimeException('Synthetic logout did not clear the session cookie and redirect');
+    }
+    [, $staleHeaders] = $request($detailPath, null, $csrfCookie.'; '.$sessionCookie);
+    if (!str_contains($staleHeaders[0] ?? '', ' 303 ')
+        || !preg_grep('/^Location:\s*\/account\/login\s*$/i', $staleHeaders)) {
+        throw new RuntimeException('Revoked synthetic session still accesses account detail');
+    }
+    echo "PRODUCT-LOGIC §5 synthetic HTTP logout: CSRF guard and server-side session revocation PASS.\n";
+    echo "P-36 demo-profile HTTP OTP -> store-grouped list -> invoice detail PASS (synthetic; operator-confirmed announcement; no real SMS).\n";
+    echo "PRODUCT-LOGIC §10 synthetic public/login/list/detail: Persian RTL and product wording PASS.\n";
+    echo "PRODUCT-LOGIC §2/§5 synthetic account isolation: anonymous redirect and other customer 404 PASS.\n";
 } finally {
     if (is_resource($server)) { proc_terminate($server); proc_close($server); }
+    $cleanup = $db->pdo()->prepare('DELETE FROM public_invoices WHERE store_id=? AND invoice_id=?');
+    $cleanup->execute(['11111111-1111-4111-8111-111111111111', $otherInvoice]);
     foreach (['sms.log', 'config.php'] as $file) { if (is_file($dir.'/'.$file)) { unlink($dir.'/'.$file); } }
     rmdir($dir);
 }
