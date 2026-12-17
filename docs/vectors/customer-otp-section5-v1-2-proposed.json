@@ -1,0 +1,406 @@
+{
+  "status": "PROPOSED — replay requested from C-AND-CUST (see docs/questions/Q-S5-OTP-PARITY.md). The customer API v1.2 is a proposal, not a frozen contract; PRODUCT-LOGIC §5 (decision D-C) is the rule these vectors encode.",
+  "contract": "docs/CONTRACT-ADDENDUM-V1-2-CUSTOMER-PROPOSAL.md + PRODUCT-LOGIC §5 / DECISIONS D-C",
+  "description": "Deterministic parity vectors for the customer OTP path of PRODUCT-LOGIC §5. Each scenario starts from `setup` with an empty OTP state, a fixed clock and the limits below, then runs abstract steps (issue / verify) whose codes the replay harness captures from the SMS transport instead of sending them. Steps never depend on wall time, random codes or a real phone, so a PHP server and a C# client double can replay the same file and disagree out loud.",
+  "setup": {
+    "store": "11111111-1111-4111-8111-111111111111",
+    "store_name": "TEST Parity Store",
+    "invoice_a": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "invoice_b": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaab",
+    "announcement_a": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "phone_a": "+989120000201",
+    "phone_b": "+989120000202",
+    "phone_c": "+989120000203",
+    "phone_d": "+989120000204",
+    "phone_e": "+989120000205",
+    "device_a": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "device_b": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    "clock_unix": 1767323045,
+    "fixtures": {
+      "phone_a": "one ISSUED invoice with customer_phone=phone_a AND one delivered notification (announcement) for that invoice",
+      "phone_b": "one ISSUED invoice with customer_phone=phone_b and NO delivered notification",
+      "phone_c": "no invoice at all",
+      "phone_d": "no invoice at all",
+      "phone_e": "no invoice at all"
+    },
+    "limits": {
+      "code_length": 6,
+      "code_ttl_seconds": 300,
+      "max_attempts": 3,
+      "codes_per_announcement": 2,
+      "issue_window_seconds": 900,
+      "max_issues_per_window": 100,
+      "device_numbers_per_day": 3,
+      "issue_ip_limit_per_minute": 1000,
+      "verify_ip_limit_per_minute": 1000,
+      "session_ttl_seconds": 3600
+    }
+  },
+  "step_semantics": {
+    "issue": "POST /v1/customer/otp/challenges with content-type application/json, Idempotency-Key = idempotency_key, X-Kandoo-Device = device, body {phone}. A successful issue must ask the SMS transport for exactly one code.",
+    "verify": "POST /v1/customer/otp/challenges/{challenge}/verify with the same X-Kandoo-Device, body {code}, where challenge is the challenge_id the issue step returned.",
+    "code_from": "`sms:N` = the Nth code the server asked the transport to send in this scenario (1-based). `wrong` = any code of code_length digits that differs from every delivered code.",
+    "sms_sent_total": "cumulative number of codes handed to the SMS transport since the scenario started; the harness must fail if the server sends more.",
+    "same_challenge_as": "the step's challenge_id must equal the one returned by that earlier step.",
+    "identical_bodies": "the listed steps must return byte-identical bodies and the same HTTP status.",
+    "token_shape": "the session token in the response body must match this regular expression."
+  },
+  "client_obligations": [
+    "429 {\"status\":\"TELEGRAM\"} — the number cannot be served right now (no invoice, no delivered notification, or both codes of every notification are spent). Show the support/Telegram screen. It is not a retry, and it reveals nothing about the number: no invoice and spent budget are deliberately the same answer.",
+    "429 {\"status\":\"RATE_LIMITED\"} — back off and honour Retry-After (60). Do not clear the session, do not switch device token to escape it.",
+    "400 {\"status\":\"INVALID\"} — the request or the code is wrong. Three wrong codes lock that challenge; a locked challenge is never unlocked by a correct code.",
+    "200 {\"status\":\"DUPLICATE\"} — the same Idempotency-Key was already used for this phone and device; reuse the returned challenge_id instead of asking for another code.",
+    "Never mint a new device token to get around the daily number budget; a device token identifies the installation and is stored once.",
+    "Never log a phone number, a code, a challenge id or a session token.",
+    "A session token is 43 base64url characters; store it as the remembered login and treat 401 UNAUTHENTICATED as the only logout signal."
+  ],
+  "scenarios": [
+    {
+      "id": "eligibility-and-generic-reply",
+      "description": "§5 rule 1: a number needs an invoice, and a number the server cannot serve gets ONE answer — no invoice and 'invoice but nothing delivered' are indistinguishable, and neither sends an SMS.",
+      "steps": [
+        {
+          "id": "no-invoice",
+          "type": "issue",
+          "phone": "{{phone_c}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s1-a",
+          "expect": {
+            "http": 429,
+            "body": {
+              "status": "TELEGRAM"
+            },
+            "sms_sent_total": 0
+          }
+        },
+        {
+          "id": "invoice-without-notification",
+          "type": "issue",
+          "phone": "{{phone_b}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s1-b",
+          "expect": {
+            "http": 429,
+            "body": {
+              "status": "TELEGRAM"
+            },
+            "sms_sent_total": 0
+          }
+        }
+      ],
+      "identical_bodies": [
+        [
+          "no-invoice",
+          "invoice-without-notification"
+        ]
+      ]
+    },
+    {
+      "id": "two-codes-per-notification",
+      "description": "§5 rule 2: one delivered notification grants exactly two codes, then the customer is sent to support. The third request must not reach the SMS transport.",
+      "steps": [
+        {
+          "id": "first",
+          "type": "issue",
+          "phone": "{{phone_a}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s2-a",
+          "expect": {
+            "http": 201,
+            "body": {
+              "status": "OTP_SENT"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "second",
+          "type": "issue",
+          "phone": "{{phone_a}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s2-b",
+          "expect": {
+            "http": 201,
+            "body": {
+              "status": "OTP_SENT"
+            },
+            "sms_sent_total": 2
+          }
+        },
+        {
+          "id": "third",
+          "type": "issue",
+          "phone": "{{phone_a}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s2-c",
+          "expect": {
+            "http": 429,
+            "body": {
+              "status": "TELEGRAM"
+            },
+            "sms_sent_total": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "idempotent-issue",
+      "description": "OTP/idempotency follow-up: one Idempotency-Key produces one challenge and one SMS. The retry answers 200 DUPLICATE with the SAME challenge, and that challenge still verifies.",
+      "steps": [
+        {
+          "id": "issue",
+          "type": "issue",
+          "phone": "{{phone_a}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s3-a",
+          "expect": {
+            "http": 201,
+            "body": {
+              "status": "OTP_SENT"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "retry-same-key",
+          "type": "issue",
+          "phone": "{{phone_a}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s3-a",
+          "expect": {
+            "http": 200,
+            "body": {
+              "status": "DUPLICATE"
+            },
+            "same_challenge_as": "issue",
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "verify-once",
+          "type": "verify",
+          "challenge_from": "issue",
+          "code_from": "sms:1",
+          "device": "{{device_a}}",
+          "expect": {
+            "http": 200,
+            "body": {
+              "status": "OK"
+            },
+            "token_shape": "^[A-Za-z0-9_-]{43}$",
+            "sms_sent_total": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "three-wrong-entries-lock",
+      "description": "§5 rule 3: a challenge is bound to the device that asked for it (another device is refused before any attempt is counted); three wrong codes lock it and the correct code cannot rescue it; the notification's second code is still usable.",
+      "steps": [
+        {
+          "id": "issue",
+          "type": "issue",
+          "phone": "{{phone_a}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s4-a",
+          "expect": {
+            "http": 201,
+            "body": {
+              "status": "OTP_SENT"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "wrong-device",
+          "type": "verify",
+          "challenge_from": "issue",
+          "code_from": "sms:1",
+          "device": "{{device_b}}",
+          "expect": {
+            "http": 400,
+            "body": {
+              "status": "INVALID"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "wrong-1",
+          "type": "verify",
+          "challenge_from": "issue",
+          "code": "wrong",
+          "device": "{{device_a}}",
+          "expect": {
+            "http": 400,
+            "body": {
+              "status": "INVALID"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "wrong-2",
+          "type": "verify",
+          "challenge_from": "issue",
+          "code": "wrong",
+          "device": "{{device_a}}",
+          "expect": {
+            "http": 400,
+            "body": {
+              "status": "INVALID"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "wrong-3",
+          "type": "verify",
+          "challenge_from": "issue",
+          "code": "wrong",
+          "device": "{{device_a}}",
+          "expect": {
+            "http": 400,
+            "body": {
+              "status": "INVALID"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "right-after-lock",
+          "type": "verify",
+          "challenge_from": "issue",
+          "code_from": "sms:1",
+          "device": "{{device_a}}",
+          "expect": {
+            "http": 400,
+            "body": {
+              "status": "INVALID"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "second-code",
+          "type": "issue",
+          "phone": "{{phone_a}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s4-b",
+          "expect": {
+            "http": 201,
+            "body": {
+              "status": "OTP_SENT"
+            },
+            "sms_sent_total": 2
+          }
+        },
+        {
+          "id": "second-code-works",
+          "type": "verify",
+          "challenge_from": "second-code",
+          "code_from": "sms:2",
+          "device": "{{device_a}}",
+          "expect": {
+            "http": 200,
+            "body": {
+              "status": "OK"
+            },
+            "token_shape": "^[A-Za-z0-9_-]{43}$",
+            "sms_sent_total": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "three-numbers-per-device-per-day",
+      "description": "§5 rule 4: one device claims at most three different numbers in a UTC day — a number with no invoice still counts as a claim; retrying a claimed number is free; the fourth different number is RATE_LIMITED.",
+      "steps": [
+        {
+          "id": "claim-1",
+          "type": "issue",
+          "phone": "{{phone_a}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s5-a",
+          "expect": {
+            "http": 201,
+            "body": {
+              "status": "OTP_SENT"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "claim-2",
+          "type": "issue",
+          "phone": "{{phone_c}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s5-b",
+          "expect": {
+            "http": 429,
+            "body": {
+              "status": "TELEGRAM"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "claim-3",
+          "type": "issue",
+          "phone": "{{phone_d}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s5-c",
+          "expect": {
+            "http": 429,
+            "body": {
+              "status": "TELEGRAM"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "claim-4",
+          "type": "issue",
+          "phone": "{{phone_e}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s5-d",
+          "expect": {
+            "http": 429,
+            "body": {
+              "status": "RATE_LIMITED"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "retry-claimed-number",
+          "type": "issue",
+          "phone": "{{phone_c}}",
+          "device": "{{device_a}}",
+          "idempotency_key": "TEST-s5-s5-e",
+          "expect": {
+            "http": 429,
+            "body": {
+              "status": "TELEGRAM"
+            },
+            "sms_sent_total": 1
+          }
+        },
+        {
+          "id": "other-device",
+          "type": "issue",
+          "phone": "{{phone_e}}",
+          "device": "{{device_b}}",
+          "idempotency_key": "TEST-s5-s5-f",
+          "expect": {
+            "http": 429,
+            "body": {
+              "status": "TELEGRAM"
+            },
+            "sms_sent_total": 1
+          }
+        }
+      ]
+    }
+  ]
+}

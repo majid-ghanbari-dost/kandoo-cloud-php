@@ -48,6 +48,7 @@ final class RetentionCoverageTest extends DbTestCase
         'cloud_admin_events' => 'audit trail (PM ruling: never pruned)',
         'cloud_admin_state' => 'single-row kill switch / admin enablement state',
         'cloud_cron_heartbeat' => 'single-row liveness marker for the setup hub',
+        'cloud_customer_invoice_views' => 'when the customer first opened each invoice (§5 "new" mark); one small row per opened invoice, removed with the invoice by the cascade — pruning it would resurrect old invoices as new',
     ];
 
     public function testEveryTableIsClassifiedAsPrunedOrDeliberatelyRetained(): void

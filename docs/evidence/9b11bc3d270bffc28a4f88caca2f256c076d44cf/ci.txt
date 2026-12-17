@@ -1,0 +1,4 @@
+head     9b11bc3d270bffc28a4f88caca2f256c076d44cf
+branch   arena/ea520cdb-kandoo-cloud-php
+status   code head 2d6fd13 green: CI 48506316283 (3 jobs) + Local kit 48506316486
+jobs     Contract docs & golden self-consistency; PHPUnit (PHP 8.1 + MariaDB 10.6); PHPUnit (PHP 8.5 + MariaDB 10.6); Local kit Windows smoke

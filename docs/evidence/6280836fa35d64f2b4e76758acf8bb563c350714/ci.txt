@@ -1,0 +1,9 @@
+task      T-005 third unit (M-040) — PHP-B, parity vectors for the customer surface (§3 + §5)
+branch    arena/ea520cdb-kandoo-cloud-php
+pr        #56
+heads     d20d7c9 red (scenarios shared state: 'new' already cleared by an earlier scenario)
+          6280836fa35d64f2b4e76758acf8bb563c350714 green: CI 49528762607 (3/3 jobs; step 12 P-23 replay, step 35 PHPUnit)
+          + Local kit Windows smoke 49528762694
+docs      python3 tools/ci/validate_docs.py -> all docs/golden checks passed
+report    docs/reports/ORDER-17-PHP-B-T005.md (repo report required by the 2026-12-11 instruction)
+status    stopped at the PM gate (agents do not merge)

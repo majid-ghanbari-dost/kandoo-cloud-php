@@ -1,0 +1,9 @@
+task      T-005 second unit (M-040) — PHP-B, lifecycle beyond ISSUED (PRODUCT-LOGIC §3)
+branch    arena/ea520cdb-kandoo-cloud-php
+pr        #56
+stated    #55 comment 7615456051 (before coding)
+heads     07b2356/01a7392 red: one Error in the new test (file() on a missing demo outbox), both jobs
+          440b3dd green: CI 48751206140 (3/3 jobs; step 12 P-23 replay, step 35 PHPUnit)
+          + Local kit Windows smoke 48751205969
+docs      python3 tools/ci/validate_docs.py -> all docs/golden checks passed
+status    stopped at the PM gate (agents do not merge)

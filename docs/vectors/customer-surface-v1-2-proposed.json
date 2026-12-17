@@ -1,0 +1,400 @@
+{
+  "status": "PROPOSED — replay requested from C-AND-CUST (see docs/questions/Q-S3-S5-SURFACE-PARITY.md). The customer API v1.2 is a proposal, not a frozen contract; PRODUCT-LOGIC §3 (a sale whose customer-number switch was OFF) and §5 (the list after login) are the rules encoded here.",
+  "contract": "docs/CONTRACT-ADDENDUM-V1-2-CUSTOMER-PROPOSAL.md + PRODUCT-LOGIC §3 and §5",
+  "description": "Deterministic parity vectors for the customer surface after login: what the list says about each invoice (grouped by store, badges paid / balance due / new, superseded by the state badges revoked / superseded), what the 'new invoice from <store>' banner may name, that a declined sale (no customer number) is invisible and answers the same generic reply as a number with no invoice, and that a cancelled sale is a state rather than money. Each scenario starts from `setup` on a fixed clock and an empty customer state. **Comparison rule:** response objects are required subsets (unknown keys are allowed), arrays must have exactly the same length and order, and objects inside an array are subsets again; `absent` lists substrings that must not occur anywhere in the body. Every step is a plain HTTP request a client double can replay.",
+  "setup": {
+    "store_a": "11111111-1111-4111-8111-111111111111",
+    "store_a_name": "TEST Surface Alpha",
+    "store_b": "22222222-2222-4222-8222-222222222222",
+    "store_b_name": "TEST Surface Beta",
+    "store_c": "33333333-3333-4333-8333-333333333333",
+    "store_c_name": "TEST Surface Gamma",
+    "invoice_paid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "invoice_owed": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab",
+    "invoice_revoked": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "invoice_declined": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    "invoice_gamma": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    "phone": "+989120000301",
+    "phone_declined": "+989120000302",
+    "device": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+    "session": "runtime value — the harness creates one live remembered session for `phone`; a client obtains the same thing through the OTP path of customer-otp-section5-v1-2-proposed.json",
+    "clock_unix": 1767323045,
+    "fixtures": {
+      "store_a": "invoices: invoice_paid (ISSUED, display_number 41, payable 25000, remaining_balance 0, issued 2026-01-05 10:00:00) and invoice_owed (ISSUED, display_number 42, payable 90000, remaining_balance 5000, issued 2026-01-04 10:00:00), both customer_phone=phone; none opened yet",
+      "store_b": "invoice_revoked only (REVOKED, display_number 43, payable 25000, remaining_balance 5000 — recorded before the cancellation, issued 2026-01-03 10:00:00), customer_phone=phone; never opened",
+      "store_c": "invoice_gamma (ISSUED, display_number 44, payable 7000, no recorded remaining_balance, issued 2026-01-01 10:00:00), customer_phone=phone; never opened",
+      "declined": "invoice_declined is a real sale whose customer-number switch was OFF: customer_phone IS NULL, store_a, display_number 45, issued 2026-01-02 10:00:00 — it belongs to no customer and appears nowhere",
+      "phone_declined": "has no invoice of its own; the only sale without a number in this store is invoice_declined"
+    }
+  },
+  "step_semantics": "`method` + `path` (+ `query`, `headers`, `body`) is one HTTP request. `expect.http` is the status, `expect.headers` must match exactly, `expect.body` follows the comparison rule above, `expect.absent` lists substrings that must not appear. Every response must carry `Cache-Control: no-store` (the harness checks it for every step). Each scenario starts from the `setup` state: the fixtures are not re-seeded between scenarios, and the only state a scenario mutates — which invoices this customer has already opened — is cleared before it runs.",
+  "client_obligations": [
+    "Group the list by store and never merge two stores into one row.",
+    "Render `badges` in the order received: `paid` or `balance_due` first when a balance was recorded, `new` last; a missing money badge means the Hub recorded no balance and the client must not compute one.",
+    "`revoked` and `superseded` are states, not amounts: show the state and never a paid/balance-due badge for those invoices.",
+    "Show the 'new invoice from <store>' banner only from `new_from_stores`; opening an invoice (detail route) is what clears `new`, never listing it.",
+    "Treat a declined sale (no customer number) as invisible: it never appears in a list, a detail route or a badge count, and a number with no invoice gets the generic support answer, not an 'unknown number' answer.",
+    "Do not derive a store name, an amount or a status from the invoice id; every field shown comes from the response.",
+    "Honour `Cache-Control: no-store`: no client-side caching of a customer list or invoice."
+  ],
+  "scenarios": [
+    {
+      "id": "declined-sale-is-invisible",
+      "rule": "PRODUCT-LOGIC §3: with the switch OFF the sale is real but has no number, so no digital invoice and no SMS exist for it; §5: a number can request a code only if an invoice exists for it, otherwise a generic reply.",
+      "steps": [
+        {
+          "id": "declined-number-gets-the-generic-reply",
+          "method": "POST",
+          "path": "/v1/customer/otp/challenges",
+          "headers": {
+            "content-type": "application/json",
+            "idempotency-key": "TEST-surface-declined-issue-1",
+            "x-kandoo-device": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+          },
+          "body": {
+            "phone": "+989120000302"
+          },
+          "expect": {
+            "http": 429,
+            "body": {
+              "status": "TELEGRAM"
+            }
+          }
+        },
+        {
+          "id": "declined-invoice-is-not-listed",
+          "method": "GET",
+          "path": "/v1/customer/invoices",
+          "headers": {
+            "authorization": "Bearer {{session}}"
+          },
+          "expect": {
+            "http": 200,
+            "body": {
+              "stores": [
+                {
+                  "store_id": "11111111-1111-4111-8111-111111111111",
+                  "store_name": "TEST Surface Alpha",
+                  "invoices": [
+                    {
+                      "invoice_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "display_number": 41
+                    },
+                    {
+                      "invoice_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab",
+                      "display_number": 42
+                    }
+                  ]
+                },
+                {
+                  "store_id": "22222222-2222-4222-8222-222222222222",
+                  "store_name": "TEST Surface Beta",
+                  "invoices": [
+                    {
+                      "invoice_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                      "display_number": 43
+                    }
+                  ]
+                },
+                {
+                  "store_id": "33333333-3333-4333-8333-333333333333",
+                  "store_name": "TEST Surface Gamma",
+                  "invoices": [
+                    {
+                      "invoice_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                      "display_number": 44
+                    }
+                  ]
+                }
+              ]
+            },
+            "absent": [
+              "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+            ]
+          }
+        },
+        {
+          "id": "declined-invoice-detail-is-the-uniform-404",
+          "method": "GET",
+          "path": "/v1/customer/invoices/11111111-1111-4111-8111-111111111111/cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "headers": {
+            "authorization": "Bearer {{session}}"
+          },
+          "expect": {
+            "http": 404,
+            "body": {
+              "status": "NOT_FOUND"
+            },
+            "absent": [
+              "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "list-marks-paid-balance-new",
+      "rule": "PRODUCT-LOGIC §5: after login the customer sees all invoices of the number grouped by store with badges (paid / balance due / new) and a 'new invoice from <store>' banner.",
+      "steps": [
+        {
+          "id": "list-with-badges",
+          "method": "GET",
+          "path": "/v1/customer/invoices",
+          "query": {
+            "include": "badges"
+          },
+          "headers": {
+            "authorization": "Bearer {{session}}"
+          },
+          "expect": {
+            "http": 200,
+            "body": {
+              "stores": [
+                {
+                  "store_id": "11111111-1111-4111-8111-111111111111",
+                  "store_name": "TEST Surface Alpha",
+                  "new_invoice_count": 2,
+                  "invoices": [
+                    {
+                      "invoice_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "display_number": 41,
+                      "lifecycle_status": "ISSUED",
+                      "badges": [
+                        "paid",
+                        "new"
+                      ]
+                    },
+                    {
+                      "invoice_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab",
+                      "display_number": 42,
+                      "lifecycle_status": "ISSUED",
+                      "badges": [
+                        "balance_due",
+                        "new"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "store_id": "22222222-2222-4222-8222-222222222222",
+                  "store_name": "TEST Surface Beta",
+                  "new_invoice_count": 0,
+                  "invoices": [
+                    {
+                      "invoice_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                      "lifecycle_status": "REVOKED",
+                      "badges": [
+                        "revoked"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "store_id": "33333333-3333-4333-8333-333333333333",
+                  "store_name": "TEST Surface Gamma",
+                  "new_invoice_count": 1,
+                  "invoices": [
+                    {
+                      "invoice_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                      "lifecycle_status": "ISSUED",
+                      "badges": [
+                        "new"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "new_from_stores": [
+                "TEST Surface Alpha",
+                "TEST Surface Gamma"
+              ]
+            },
+            "absent": [
+              "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+            ]
+          }
+        },
+        {
+          "id": "open-the-invoice",
+          "method": "GET",
+          "path": "/v1/customer/invoices/11111111-1111-4111-8111-111111111111/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "headers": {
+            "authorization": "Bearer {{session}}"
+          },
+          "expect": {
+            "http": 200,
+            "body": {
+              "invoice": {
+                "invoice_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "store_id": "11111111-1111-4111-8111-111111111111",
+                "lifecycle_status": "ISSUED"
+              }
+            }
+          }
+        },
+        {
+          "id": "only-opening-clears-new",
+          "method": "GET",
+          "path": "/v1/customer/invoices",
+          "query": {
+            "include": "badges"
+          },
+          "headers": {
+            "authorization": "Bearer {{session}}"
+          },
+          "expect": {
+            "http": 200,
+            "body": {
+              "stores": [
+                {
+                  "store_id": "11111111-1111-4111-8111-111111111111",
+                  "store_name": "TEST Surface Alpha",
+                  "new_invoice_count": 1,
+                  "invoices": [
+                    {
+                      "invoice_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "badges": [
+                        "paid"
+                      ]
+                    },
+                    {
+                      "invoice_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab",
+                      "badges": [
+                        "balance_due",
+                        "new"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "store_id": "22222222-2222-4222-8222-222222222222",
+                  "store_name": "TEST Surface Beta",
+                  "new_invoice_count": 0,
+                  "invoices": [
+                    {
+                      "invoice_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                      "badges": [
+                        "revoked"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "store_id": "33333333-3333-4333-8333-333333333333",
+                  "store_name": "TEST Surface Gamma",
+                  "new_invoice_count": 1,
+                  "invoices": [
+                    {
+                      "invoice_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                      "badges": [
+                        "new"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "new_from_stores": [
+                "TEST Surface Alpha",
+                "TEST Surface Gamma"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cancelled-sale-is-a-state",
+      "rule": "PRODUCT-LOGIC §3: cancel and return are new events, never deletion or edit of the original; the contract keeps the public snapshot with an explicit lifecycle status.",
+      "steps": [
+        {
+          "id": "revoked-invoice-carries-its-state-not-money",
+          "method": "GET",
+          "path": "/v1/customer/invoices",
+          "query": {
+            "include": "badges"
+          },
+          "headers": {
+            "authorization": "Bearer {{session}}"
+          },
+          "expect": {
+            "http": 200,
+            "body": {
+              "stores": [
+                {
+                  "store_id": "11111111-1111-4111-8111-111111111111",
+                  "store_name": "TEST Surface Alpha",
+                  "new_invoice_count": 2,
+                  "invoices": [
+                    {
+                      "invoice_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "badges": [
+                        "paid",
+                        "new"
+                      ]
+                    },
+                    {
+                      "invoice_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab",
+                      "badges": [
+                        "balance_due",
+                        "new"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "store_id": "22222222-2222-4222-8222-222222222222",
+                  "store_name": "TEST Surface Beta",
+                  "new_invoice_count": 0,
+                  "invoices": [
+                    {
+                      "invoice_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                      "lifecycle_status": "REVOKED",
+                      "badges": [
+                        "revoked"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "store_id": "33333333-3333-4333-8333-333333333333",
+                  "store_name": "TEST Surface Gamma",
+                  "new_invoice_count": 1,
+                  "invoices": [
+                    {
+                      "invoice_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                      "badges": [
+                        "new"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "new_from_stores": [
+                "TEST Surface Alpha",
+                "TEST Surface Gamma"
+              ]
+            }
+          }
+        },
+        {
+          "id": "revoked-detail-keeps-the-snapshot",
+          "method": "GET",
+          "path": "/v1/customer/invoices/22222222-2222-4222-8222-222222222222/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "headers": {
+            "authorization": "Bearer {{session}}"
+          },
+          "expect": {
+            "http": 200,
+            "body": {
+              "invoice": {
+                "invoice_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "lifecycle_status": "REVOKED",
+                "payable_rials": 25000
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

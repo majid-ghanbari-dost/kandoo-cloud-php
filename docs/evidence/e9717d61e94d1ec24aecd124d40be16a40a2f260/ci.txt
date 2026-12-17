@@ -1,0 +1,10 @@
+task      T-005 (M-040 round) — PHP-B, customer-link pairing through the OTP step (§2 + §5)
+branch    arena/ea520cdb-kandoo-cloud-php
+pr        #56
+stated    #55 comment 7614370804 (before coding)
+heads     ec3e47d red (pairing test's first request got 429 from a stale read bucket; test hygiene,
+          both PHPUnit jobs, one failure)
+          e9717d6 green: CI 48744294191 (3/3 jobs; step 12 P-23 replay and step 35 PHPUnit success)
+          + Local kit Windows smoke 48744294254
+docs      python3 tools/ci/validate_docs.py -> all docs/golden checks passed
+status    stopped at the PM gate (agents do not merge)
